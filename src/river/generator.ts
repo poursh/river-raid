@@ -69,7 +69,8 @@ function smooth(u: number): number {
 }
 
 function centerBounds(half: number, minHalf: number, maxHalf: number): [number, number] {
-  const h = clamp(half, minHalf, maxHalf);
+  // Never let the centre drift where a bridge (min half width) could not fit.
+  const h = Math.max(clamp(half, minHalf, maxHalf), R.bridge.minHalf);
   return [R.bankMargin + Math.ceil(h) + 1, VIEW_W - R.bankMargin - Math.ceil(h) - 1];
 }
 
@@ -171,8 +172,10 @@ export class RiverGenerator {
           targetHalf = R.startHalf;
         } else if (isBridge) {
           targetHalf = clamp(Math.round(this.half), R.bridge.minHalf, R.bridge.maxHalf);
-          const [lo, hi] = centerBounds(targetHalf, R.minHalf, R.maxHalf);
-          targetCenter = clamp(this.center, lo, hi);
+          // Keep the incoming centre (no lateral jump) and shrink the span if the bank is close.
+          targetCenter = this.center;
+          const room = Math.floor(Math.min(targetCenter - R.bankMargin - 1, VIEW_W - R.bankMargin - 1 - targetCenter));
+          targetHalf = clamp(Math.min(targetHalf, room), R.bridge.minHalf, R.bridge.maxHalf);
         } else {
           targetCenter = R.startCenter;
           targetHalf = R.startHalf;

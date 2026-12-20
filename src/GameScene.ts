@@ -61,6 +61,9 @@ export class GameScene extends Phaser.Scene {
   // labels
   private lScore!: Label;
   private lHi!: Label;
+  private lSlow!: Label;
+  private lOverSlow!: Label;
+  private hudSlow = '';
   private lSec!: Label;
   private lFuel!: Label;
   private lTitle!: Label;
@@ -167,12 +170,14 @@ export class GameScene extends Phaser.Scene {
     this.lScore = new Label(this, 14, 1, PAL.white, D);
     this.lHi = new Label(this, 14, 1, PAL.yellow, D);
     this.lSec = new Label(this, 14, 1, PAL.cyan, D);
+    this.lSlow = new Label(this, 12, 1, PAL.orange, D);
+    this.lOverSlow = new Label(this, 12, 1, PAL.orange, D + 1);
     this.lFuel = new Label(this, 4, 1, PAL.white, D);
     this.lFps = new Label(this, 10, 1, PAL.green, D);
-    this.lTitle = new Label(this, 10, 4, PAL.cyan, D + 1);
+    this.lTitle = new Label(this, 12, 4, PAL.cyan, D + 1);
     this.lSub = new Label(this, 12, 2, PAL.magenta, D + 1);
     this.lPrompt = new Label(this, 24, 1, PAL.white, D + 1);
-    const help = ['ARROWS OR A D  MOVE', 'SPACE OR Z  FIRE', 'FLY OVER DEPOTS TO REFUEL', 'SHOOT BRIDGES TO PASS', 'ONE LIFE'];
+    const help = ['ARROWS OR A D  MOVE', 'SPACE OR Z  FIRE', 'S  SLOW MODE (BEFORE A RUN)', 'FLY OVER DEPOTS TO REFUEL', 'SHOOT BRIDGES TO PASS', 'ONE LIFE'];
     for (let i = 0; i < help.length; i++) this.lHelp.push(new Label(this, 32, 1, PAL.dim, D + 1));
     help.forEach((t, i) => this.lHelp[i].setText(t));
     this.lOverTitle = new Label(this, 10, 3, PAL.red, D + 1);
@@ -188,7 +193,7 @@ export class GameScene extends Phaser.Scene {
       const parent = this.world;
       this.floats.push({ label: new Label(this, 8, 1, PAL.yellow, D, 0x000814, parent), life: 0, x: 0, y: 0 });
     }
-    this.overLabels = [this.lOverTitle, this.lOverCause, this.lOverScore, this.lOverHi, this.lOverSeed, this.lOverKills];
+    this.overLabels = [this.lOverSlow, this.lOverTitle, this.lOverCause, this.lOverScore, this.lOverHi, this.lOverSeed, this.lOverKills];
     this.lPaused.setText('PAUSED');
     this.lTitle.setText('NEON STRIKE');
     this.lSub.setText('RIVER PATROL');
@@ -200,6 +205,8 @@ export class GameScene extends Phaser.Scene {
     this.lScore.setPos(4, 3, 'left');
     this.lHi.setPos(VIEW_W - 4, 3, 'right');
     this.lSec.setPos(VIEW_W / 2, 3, 'center');
+    this.lSlow.setPos(4, 195, 'left');
+    this.lOverSlow.setPos(VIEW_W / 2, 158, 'center');
     this.lFuel.setPos(36, 205, 'left');
     this.lFps.setPos(4, 14, 'left');
     this.lTitle.setPos(VIEW_W / 2, 30, 'center');
@@ -302,6 +309,14 @@ export class GameScene extends Phaser.Scene {
       this.persist();
       this.toast(this.settings.reducedFlash ? 'REDUCED FLASH ON' : 'REDUCED FLASH OFF');
     }
+    if (s.pressed('slow')) {
+      // Locked mid-run: slow mode changes scoring, so it can only change between runs.
+      if (this.ui === 'title' || this.ui === 'over') {
+        this.settings.slow = !this.settings.slow;
+        this.persist();
+        this.toast(this.settings.slow ? 'SLOW MODE ON' : 'SLOW MODE OFF');
+      } else this.toast('SLOW: SET BEFORE A RUN');
+    }
     const pause = s.pressed('pause');
     const start = s.pressed('start');
     if (pause) {
@@ -325,7 +340,7 @@ export class GameScene extends Phaser.Scene {
   private startRun(): void {
     const seed = this.fixedSeed ?? ((Math.random() * 0xffffffff) >>> 0);
     this.runSeed = seed;
-    this.sim.reset(seed);
+    this.sim.reset(seed, this.settings.slow);
     this.sim.invulnerable = this.godMode;
     this.ui = 'play';
     this.uiTime = 0;
@@ -347,14 +362,18 @@ export class GameScene extends Phaser.Scene {
     this.ui = 'over';
     this.uiTime = 0;
     const sc = this.sim.score;
-    if (sc > this.settings.hi && !this.botMode && !this.godMode) {
-      this.settings.hi = sc;
+    const slow = this.sim.slow;
+    const best = slow ? this.settings.hiSlow : this.settings.hi;
+    if (sc > best && !this.botMode && !this.godMode) {
+      if (slow) this.settings.hiSlow = sc;
+      else this.settings.hi = sc;
       this.newHi = true;
       this.persist();
     }
     this.lOverCause.setText(DEATH_TEXT[this.sim.deathCause ?? 'bank']);
     this.lOverScore.setText(`SCORE ${sc}`);
-    this.lOverHi.setText(this.newHi ? `NEW HIGH SCORE!` : `HIGH SCORE ${this.settings.hi}`);
+    this.lOverHi.setText(this.newHi ? `NEW HIGH SCORE!` : `HIGH SCORE ${slow ? this.settings.hiSlow : this.settings.hi}`);
+    this.lOverSlow.setText(slow ? 'SLOW MODE' : '');
     const k = this.sim.killCounts;
     this.lOverKills.setText(`TANK ${k.tank} HELI ${k.helicopter} SHIP ${k.ship} JET ${k.jet} BRIDGE ${k.bridge}`);
     this.lOverSeed.setText(`SEED ${this.runSeed}`);
@@ -727,9 +746,17 @@ export class GameScene extends Phaser.Scene {
       this.hudScore = sc;
       this.lScore.setText(`SCORE ${String(sc).padStart(6, '0')}`);
     }
-    if (this.settings.hi !== this.hudHi) {
-      this.hudHi = this.settings.hi;
-      this.lHi.setText(`HI ${String(this.settings.hi).padStart(6, '0')}`);
+    const slowOn = this.ui === 'play' || this.ui === 'paused' || this.ui === 'over' ? sim.slow : this.settings.slow;
+    const hiShown = slowOn ? this.settings.hiSlow : this.settings.hi;
+    const hiKey = slowOn ? -2 - hiShown : hiShown;
+    if (hiKey !== this.hudHi) {
+      this.hudHi = hiKey;
+      this.lHi.setText(`${slowOn ? 'SLOW HI' : 'HI'} ${String(hiShown).padStart(6, '0')}`);
+    }
+    const slowTxt = slowOn ? 'SLOW MODE' : '';
+    if (slowTxt !== this.hudSlow) {
+      this.hudSlow = slowTxt;
+      this.lSlow.setText(slowTxt);
     }
     const sec = playing ? sim.section : 0;
     if (sec !== this.hudSec) {

@@ -116,6 +116,9 @@ export class GameSim {
   scoreKill = 0;
   sectionsPassed = 0;
   playerX: number = TUNING.river.startCenter;
+  playerVX = 0;
+  /** Slow mode for this run. Set by reset(); locked while flying. */
+  slow = false;
   fireTimer = 0;
   dyingTimer = 0;
   deathCause: DeathCause | null = null;
@@ -214,7 +217,9 @@ export class GameSim {
   }
 
   /** Begin a fresh run on the given seed. */
-  reset(seed: number): void {
+  reset(seed: number, slow = false): void {
+    this.slow = slow;
+    this.playerVX = 0;
     this.seed = seed >>> 0;
     this.mode = 'playing';
     this.gen = new RiverGenerator(this.seed);
@@ -265,7 +270,7 @@ export class GameSim {
 
     this.time += dt;
     const sc = TUNING.scroll;
-    this.speed = sc.baseSpeed + (sc.maxSpeed - sc.baseSpeed) * clamp01(this.camY / sc.rampDistance);
+    this.speed = (sc.baseSpeed + (sc.maxSpeed - sc.baseSpeed) * clamp01(this.camY / sc.rampDistance)) * (this.slow ? TUNING.slow.scroll : 1);
     this.camY += this.speed * dt;
     this.distance = this.camY;
     this.ensureChunks();
@@ -273,10 +278,22 @@ export class GameSim {
     const P = TUNING.player;
     const py = this.playerY;
     const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    if (dir !== 0) {
-      this.playerX += dir * P.speed * dt;
-      if (this.playerX < P.minX) this.playerX = P.minX;
-      else if (this.playerX > P.maxX) this.playerX = P.maxX;
+    // Accelerate toward the held direction; brake (damping) when none is held.
+    const vmax = P.maxSpeed * (this.slow ? TUNING.slow.lateral : 1);
+    const target = dir * vmax;
+    let rate: number = P.accel;
+    if (dir === 0) rate = P.damping;
+    else if (this.playerVX * dir < 0) rate = P.turnAccel;
+    const dv = rate * dt;
+    if (this.playerVX < target) this.playerVX = Math.min(target, this.playerVX + dv);
+    else if (this.playerVX > target) this.playerVX = Math.max(target, this.playerVX - dv);
+    this.playerX += this.playerVX * dt;
+    if (this.playerX < P.minX) {
+      this.playerX = P.minX;
+      this.playerVX = 0;
+    } else if (this.playerX > P.maxX) {
+      this.playerX = P.maxX;
+      this.playerVX = 0;
     }
 
     // --- Fuel and depots
@@ -294,7 +311,7 @@ export class GameSim {
     this.refueling = overDepot && this.fuel < TUNING.fuel.max - 0.01;
     if (this.refueling && !wasRefueling) this.events.push({ type: 'refuelStart' });
     if (overDepot) this.fuel += TUNING.fuel.refuelPerSec * dt;
-    else this.fuel -= TUNING.fuel.drainPerSec * dt;
+    else this.fuel -= TUNING.fuel.drainPerSec * (this.slow ? TUNING.slow.fuelDrain : 1) * dt;
     if (this.fuel > TUNING.fuel.max) this.fuel = TUNING.fuel.max;
     if (this.fuel <= 0) {
       this.fuel = 0;
