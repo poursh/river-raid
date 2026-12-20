@@ -5,7 +5,7 @@ import Phaser from 'phaser';
 import { Sfx } from './audio';
 import { PAL, bootArt, makeChunkCanvas } from './art';
 import { CHUNK_H, FX, TUNING, VIEW_H, VIEW_W } from './config';
-import { CRT_KEY } from './crt';
+import { CRT_KEY, ensureCrtPipeline } from './crt';
 import { KeyboardInput, type InputSource } from './input';
 import { Label } from './label';
 import { botInput } from './sim/bot';
@@ -224,6 +224,7 @@ export class GameScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const gl = this.game.renderer.type === Phaser.WEBGL;
     if (!gl) return;
+    ensureCrtPipeline(this.game.renderer);
     cam.resetPostPipeline();
     if (this.settings.crt) cam.setPostPipeline(CRT_KEY);
   }

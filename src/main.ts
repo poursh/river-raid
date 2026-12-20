@@ -1,6 +1,5 @@
 import Phaser from 'phaser';
 import { VIEW_H, VIEW_W } from './config';
-import { CRTPipeline, CRT_KEY } from './crt';
 import { GameScene } from './GameScene';
 
 // Largest zoom that lands on whole device pixels, so every art pixel is the
@@ -25,14 +24,6 @@ const game = new Phaser.Game({
   scale: { mode: Phaser.Scale.NONE, zoom: pickZoom() },
   render: { powerPreference: 'high-performance', batchSize: 4096 },
   input: { keyboard: { capture: [] } },
-  callbacks: {
-    postBoot: (g) => {
-      const r = g.renderer;
-      if (r.type === Phaser.WEBGL) {
-        (r as Phaser.Renderer.WebGL.WebGLRenderer).pipelines.addPostPipeline(CRT_KEY, CRTPipeline);
-      }
-    },
-  },
   scene: [GameScene],
 });
 
