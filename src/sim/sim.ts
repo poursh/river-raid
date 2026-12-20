@@ -2,7 +2,7 @@
 // and the headless tests/bot both drive this exact class at a fixed 60 Hz.
 
 import { CHUNK_H, TUNING, VIEW_H, VIEW_W } from '../config';
-import { RiverGenerator, type RiverObject, type RowView } from '../river/generator';
+import { RiverGenerator, type Chunk, type RiverObject, type RowView } from '../river/generator';
 import { Rng, clamp01, hash32 } from '../rng';
 
 export interface InputState {
@@ -145,10 +145,6 @@ export class GameSim {
     for (let i = 0; i < TUNING.enemyBullets.pool; i++) {
       this.enemyBullets.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, nearMissed: false });
     }
-    for (let i = 0; i < TUNING.enemies ? 0 : 0; i++) void i;
-
-    this.enemies.push();
-    this.enemies.length = 0;
     const enemyPool = 40;
     for (let i = 0; i < enemyPool; i++) {
       this.enemies.push(this.makeEnemy());
@@ -338,8 +334,9 @@ export class GameSim {
     }
   }
 
-  private spawnChunk(chunk: { objects: RiverObject[]; startY: number }): void {
+  private spawnChunk(chunk: Chunk): void {
     const attract = this.mode === 'attract';
+    const chunkY = chunk.index * CHUNK_H;
     for (const o of chunk.objects) {
       if (o.kind === 'depot') {
         let slot: Depot | null = null;
@@ -372,7 +369,7 @@ export class GameSim {
         br.passed = false;
         br.hitFlash = 0;
       } else if (!attract) {
-        this.spawnEnemy(o, chunk.startY);
+        this.spawnEnemy(o, chunkY);
       }
     }
   }
@@ -489,6 +486,7 @@ export class GameSim {
 
   private updateBridges(py: number): void {
     const P = TUNING.player;
+    const halfW = TUNING.bridge.passHalfW;
     for (const br of this.bridges) {
       if (!br.active) continue;
       if (br.hitFlash > 0) br.hitFlash -= STEP;
@@ -496,7 +494,7 @@ export class GameSim {
       if (py + P.halfH > br.y && py - P.halfH < br.y + br.h) {
         for (let i = 0; i < br.segCount; i++) {
           if (!br.segAlive[i]) continue;
-          if (this.playerX + P.halfW > br.segStart[i] && this.playerX - P.halfW < br.segEnd[i]) {
+          if (this.playerX + halfW > br.segStart[i] && this.playerX - halfW < br.segEnd[i]) {
             this.die('bridge');
             return;
           }
@@ -514,7 +512,7 @@ export class GameSim {
 
   private updatePlayerBullets(): void {
     const spd = TUNING.player.bulletSpeed;
-    const maxY = this.camY + VIEW_H + 30;
+    const maxY = this.camY + VIEW_H + 6;
     for (const b of this.bullets) {
       if (!b.active) continue;
       b.py = b.y;

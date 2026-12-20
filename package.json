@@ -16,6 +16,8 @@
     "phaser": "3.90.0"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
+    "puppeteer-core": "^26.3.0",
     "typescript": "^5.9.2",
     "vite": "^7.3.8",
     "vite-plugin-singlefile": "^2.3.4",

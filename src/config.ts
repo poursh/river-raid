@@ -141,7 +141,8 @@ export const TUNING = {
   },
   bridge: {
     bandHeight: 12,
-    segmentWidth: 8,
+    segmentWidth: 12,
+    passHalfW: 3, // hitbox half-width against bridge planks (slightly forgiving)
     localRow: 20, // row in the bridge chunk where the deck starts
   },
   depot: {
@@ -158,5 +159,38 @@ export const TUNING = {
     lookahead: 84,
     step: 3,
     minClearance: 6,
+  },
+} as const;
+
+// Presentation tuning (shake, particles, feel). Kept apart from the sim tuning
+// so the headless sim never reads it.
+export const FX = {
+  shake: {
+    explodeEnemy: 1.6,
+    explodeBridge: 3.2,
+    crash: 6,
+    decay: 14, // amplitude units / s
+    reducedScale: 0.25,
+  },
+  flash: {
+    crashAlpha: 0.55,
+    bridgeAlpha: 0.28,
+    hitAlpha: 0.14,
+    decay: 3.2,
+  },
+  particles: {
+    pool: 320,
+    perExplosion: 22,
+    crashCount: 64,
+  },
+  hud: {
+    sectionBannerSecs: 1.7,
+    floatSecs: 0.9,
+    nearMissLabelSecs: 0.5,
+    lowFuelBeepSecs: 0.55,
+  },
+  audio: {
+    master: 0.5,
+    maxVoices: 24,
   },
 } as const;
