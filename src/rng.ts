@@ -65,30 +65,3 @@ export function clamp(v: number, min: number, max: number): number {
 export function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
-
-/** Random 31-bit seed for a fresh run. */
-export function randomSeed(): number {
-  return (Math.floor(Math.random() * 0x7fffffff) | 0) || TUNING_FALLBACK_SEED;
-}
-
-const TUNING_FALLBACK_SEED = 1982;
-
-/** Parse a seed from a URL query value; returns null when invalid. */
-export function parseSeed(raw: string | null | undefined): number | null {
-  if (!raw) return null;
-  const s = raw.trim().toLowerCase();
-  if (/^\d+$/.test(s)) {
-    const n = Number(s);
-    if (Number.isFinite(n)) return n >>> 0;
-  }
-  // Allow any short text seed, hashed deterministically.
-  if (s.length <= 32) {
-    let h = 2166136261;
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return h >>> 0;
-  }
-  return null;
-}

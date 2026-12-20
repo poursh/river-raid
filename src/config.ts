@@ -155,6 +155,22 @@ export const TUNING = {
     chromaStrength: 0.9,
     vignetteStrength: 0.32,
   },
+  sim: {
+    enemyPool: 40,
+    dyingSecs: 1.15,
+    bridgeHitFlash: 0.12,
+    enemyHitFlash: 0.15,
+    cullBehind: 32, // enemies this far below the camera are dropped
+    depotCullBehind: 24,
+    bridgeCullBehind: 36,
+    bulletCullBehind: 24,
+    bulletCullAhead: 32,
+    heliEdgeMargin: 12,
+    jetEdgeMargin: 10,
+    depotPadX: 3, // forgiving refuel overlap
+    depotPadY: 2,
+    activateMargin: 8, // enemies only start moving/firing once this close to the view top
+  },
   bot: {
     lookahead: 84,
     step: 3,

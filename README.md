@@ -47,7 +47,9 @@ Settings and the high score persist in `localStorage`.
 
 The same seed always produces the same river (`?seed=1234` in the URL pins it; otherwise each run picks a random seed, shown on the game-over screen). Every generated chunk is validated for a passable corridor; `tests/generator.test.ts` sweeps 100 seeds and fails on any impossible section.
 
-Dev URL flags: `?seed=N`, `?fps=1` (FPS readout), `?bot=1` (autopilot), `?god=1` (ignore deaths, for profiling).
+Dev URL flags (they ship in the bundle; internal demo only): `?seed=N`, `?fps=1` (FPS readout), `?bot=1` (autopilot), `?god=1` (ignore deaths, for profiling). Bot and god runs never write the high score. The only `Math.random` is the scene's per-run seed pick; the sim and generator are fully seeded.
+
+The autopilot (`src/sim/bot.ts`) is a smoke driver, not a good pilot: it dies within about 15-40 s. Bridge solvability does not depend on it: `tests/rules.test.ts` opens a plank and flies through the first bridge on 25 seeds by hand-placing the jet.
 `node scripts/browser-smoke.mjs 150` drives the built bundle in headless Chrome/Edge (needs a local Chrome or Edge; set `CHROME_PATH` otherwise).
 
 ## Cut for the demo

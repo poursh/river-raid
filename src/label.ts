@@ -48,6 +48,7 @@ export class Label {
   }
 
   setPos(x: number, y: number, align: Align = this.align): this {
+    if (x === this.x && y === this.y && align === this.align) return this;
     this.x = x;
     this.y = y;
     this.align = align;

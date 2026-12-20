@@ -89,6 +89,11 @@ export class GameScene extends Phaser.Scene {
   private refuelStep = 0;
   private refuelT = 0;
   private showFps = false;
+  private hudScore = -1;
+  private hudHi = -1;
+  private hudSec = -1;
+  private layoutUi: UiState | null = null;
+  private overLabels: Label[] = [];
 
   // particles (struct of arrays, preallocated)
   private pn = FX.particles.pool;
@@ -183,6 +188,7 @@ export class GameScene extends Phaser.Scene {
       const parent = this.world;
       this.floats.push({ label: new Label(this, 8, 1, PAL.yellow, D, 0x000814, parent), life: 0, x: 0, y: 0 });
     }
+    this.overLabels = [this.lOverTitle, this.lOverCause, this.lOverScore, this.lOverHi, this.lOverSeed, this.lOverKills];
     this.lPaused.setText('PAUSED');
     this.lTitle.setText('NEON STRIKE');
     this.lSub.setText('RIVER PATROL');
@@ -198,8 +204,6 @@ export class GameScene extends Phaser.Scene {
     this.lFps.setPos(4, 14, 'left');
     this.lTitle.setPos(VIEW_W / 2, 30, 'center');
     this.lSub.setPos(VIEW_W / 2, 66, 'center');
-    this.lPrompt.setPos(VIEW_W / 2, 176, 'center');
-    this.lHelp.forEach((l, i) => l.setPos(VIEW_W / 2, 98 + i * 11, 'center'));
     this.lOverTitle.setPos(VIEW_W / 2, 44, 'center');
     this.lOverCause.setPos(VIEW_W / 2, 74, 'center');
     this.lOverScore.setPos(VIEW_W / 2, 92, 'center');
@@ -284,10 +288,14 @@ export class GameScene extends Phaser.Scene {
       this.toast(this.settings.mute ? 'SOUND OFF' : 'SOUND ON');
     }
     if (s.pressed('crt')) {
-      this.settings.crt = !this.settings.crt;
-      this.applyCrt();
-      this.persist();
-      this.toast(this.settings.crt ? 'CRT ON' : 'CRT OFF');
+      if (this.game.renderer.type !== Phaser.WEBGL) {
+        this.toast('CRT NEEDS WEBGL');
+      } else {
+        this.settings.crt = !this.settings.crt;
+        this.applyCrt();
+        this.persist();
+        this.toast(this.settings.crt ? 'CRT ON' : 'CRT OFF');
+      }
     }
     if (s.pressed('flash')) {
       this.settings.reducedFlash = !this.settings.reducedFlash;
@@ -339,7 +347,7 @@ export class GameScene extends Phaser.Scene {
     this.ui = 'over';
     this.uiTime = 0;
     const sc = this.sim.score;
-    if (sc > this.settings.hi) {
+    if (sc > this.settings.hi && !this.botMode && !this.godMode) {
       this.settings.hi = sc;
       this.newHi = true;
       this.persist();
@@ -539,24 +547,35 @@ export class GameScene extends Phaser.Scene {
     this.chunkImgs.clear();
   }
 
+  private makeChunkImage(ci: number): Phaser.GameObjects.Image | undefined {
+    const chunk = this.sim.gen.chunks.get(ci);
+    if (!chunk) return undefined;
+    const key = `chunk${ci}`;
+    if (!this.textures.exists(key)) this.textures.addCanvas(key, makeChunkCanvas(chunk));
+    const img = this.add.image(0, -CHUNK_H * 2, key).setOrigin(0, 0);
+    this.world.addAt(img, 0);
+    this.chunkImgs.set(ci, img);
+    return img;
+  }
+
   private syncChunks(cam: number): void {
     const lo = Math.floor(cam / CHUNK_H);
     const hi = Math.floor((cam + VIEW_H) / CHUNK_H);
-    for (let ci = lo; ci <= hi; ci++) {
+    // Visible chunks are mandatory; chunks just ahead are prebuilt one per frame
+    // so the texture upload never lands in the frame that first shows them.
+    let built = 0;
+    for (let ci = lo; ci <= hi + 2; ci++) {
       let img = this.chunkImgs.get(ci);
       if (!img) {
-        const chunk = this.sim.gen.chunks.get(ci);
-        if (!chunk) continue;
-        const key = `chunk${ci}`;
-        if (!this.textures.exists(key)) this.textures.addCanvas(key, makeChunkCanvas(chunk));
-        img = this.add.image(0, 0, key).setOrigin(0, 0);
-        this.world.addAt(img, 0);
-        this.chunkImgs.set(ci, img);
+        if (ci > hi && built > 0) continue;
+        img = this.makeChunkImage(ci);
+        if (!img) continue;
+        if (ci > hi) built++;
       }
       img.setY(Math.round(VIEW_H - ((ci + 1) * CHUNK_H - cam)));
     }
     for (const [ci, img] of this.chunkImgs) {
-      if (ci < lo - 1 || ci > hi + 1) {
+      if (ci < lo - 1 || ci > hi + 3) {
         img.destroy();
         this.textures.remove(`chunk${ci}`);
         this.chunkImgs.delete(ci);
@@ -674,6 +693,22 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ------------------------------------------------------------ hud
+  /** Prompt and help text only move when the UI state changes. */
+  private syncOverlayLayout(): void {
+    if (this.ui === this.layoutUi) return;
+    this.layoutUi = this.ui;
+    const cx = VIEW_W / 2;
+    if (this.ui === 'title') {
+      this.lPrompt.setText('PRESS ENTER OR SPACE TO START').setPos(cx, 176, 'center');
+      for (let i = 0; i < this.lHelp.length; i++) this.lHelp[i].setPos(cx, 98 + i * 11, 'center');
+    } else if (this.ui === 'over') {
+      this.lPrompt.setText('PRESS ENTER OR SPACE TO RESTART').setPos(cx, 176, 'center');
+    } else if (this.ui === 'paused') {
+      this.lPrompt.setText('PRESS P TO RESUME').setPos(cx, 150, 'center');
+      for (let i = 0; i < this.lHelp.length; i++) this.lHelp[i].setPos(cx, 112 + i * 10, 'center');
+    }
+  }
+
   private renderHud(): void {
     const sim = this.sim;
     const h = this.hudGfx;
@@ -687,9 +722,20 @@ export class GameScene extends Phaser.Scene {
     h.fillStyle(0x35e0ff, 0.5).fillRect(0, 13, VIEW_W, 1);
     h.fillStyle(0x35e0ff, 0.5).fillRect(0, VIEW_H - 19, VIEW_W, 1);
 
-    this.lScore.setText(`SCORE ${String(playing ? sim.score : 0).padStart(6, '0')}`);
-    this.lHi.setText(`HI ${String(this.settings.hi).padStart(6, '0')}`);
-    this.lSec.setText(playing ? `SECTION ${sim.section}` : '');
+    const sc = playing ? sim.score : 0;
+    if (sc !== this.hudScore) {
+      this.hudScore = sc;
+      this.lScore.setText(`SCORE ${String(sc).padStart(6, '0')}`);
+    }
+    if (this.settings.hi !== this.hudHi) {
+      this.hudHi = this.settings.hi;
+      this.lHi.setText(`HI ${String(this.settings.hi).padStart(6, '0')}`);
+    }
+    const sec = playing ? sim.section : 0;
+    if (sec !== this.hudSec) {
+      this.hudSec = sec;
+      this.lSec.setText(sec > 0 ? `SECTION ${sec}` : '');
+    }
     this.lFps.setVisible(this.showFps);
     if (this.showFps) this.lFps.setText(`FPS ${Math.round(this.game.loop.actualFps)}`);
 
@@ -713,32 +759,24 @@ export class GameScene extends Phaser.Scene {
     this.lBanner.setVisible(this.bannerT > 0 && this.ui === 'play');
 
     // overlays
-    const dim = (a: number) => h.fillStyle(0x020a12, a).fillRect(0, 0, VIEW_W, VIEW_H);
     const showTitle = title;
     const showOver = this.ui === 'over';
     const showPause = this.ui === 'paused';
-    if (showTitle) dim(0.55);
-    if (showOver) dim(Math.min(0.7, this.uiTime * 1.2));
-    if (showPause) dim(0.6);
+    if (showTitle) h.fillStyle(0x020a12, 0.55).fillRect(0, 0, VIEW_W, VIEW_H);
+    else if (showOver) h.fillStyle(0x020a12, Math.min(0.7, this.uiTime * 1.2)).fillRect(0, 0, VIEW_W, VIEW_H);
+    else if (showPause) h.fillStyle(0x020a12, 0.6).fillRect(0, 0, VIEW_W, VIEW_H);
+    this.syncOverlayLayout();
 
     this.lTitle.setVisible(showTitle);
     this.lSub.setVisible(showTitle);
     for (const l of this.lHelp) l.setVisible(showTitle || showPause);
     this.lPaused.setVisible(showPause);
-    for (const l of [this.lOverTitle, this.lOverCause, this.lOverScore, this.lOverHi, this.lOverSeed, this.lOverKills]) {
-      l.setVisible(showOver && this.uiTime > 0.15);
-    }
+    const overOn = showOver && this.uiTime > 0.15;
+    for (let i = 0; i < this.overLabels.length; i++) this.overLabels[i].setVisible(overOn);
 
     const blink = this.settings.reducedFlash || (Math.floor(this.uiTime * 2.4) & 1) === 0;
     const promptOn = (showTitle || (showOver && this.uiTime > 0.7) || showPause) && blink;
-    if (showTitle) this.lPrompt.setText('PRESS ENTER OR SPACE TO START');
-    else if (showOver) this.lPrompt.setText('PRESS ENTER OR SPACE TO RESTART');
-    else if (showPause) this.lPrompt.setText('PRESS P TO RESUME');
-    this.lPrompt.setPos(VIEW_W / 2, showPause ? 150 : 176, 'center');
     this.lPrompt.setVisible(promptOn);
-    // help block moves for the pause overlay
-    if (showPause) this.lHelp.forEach((l, i) => l.setPos(VIEW_W / 2, 112 + i * 10, 'center'));
-    else if (showTitle) this.lHelp.forEach((l, i) => l.setPos(VIEW_W / 2, 98 + i * 11, 'center'));
 
     if (showTitle) {
       h.fillStyle(0x35e0ff, 0.8).fillRect(40, 62, VIEW_W - 80, 1);

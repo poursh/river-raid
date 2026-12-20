@@ -147,7 +147,7 @@ export class GameSim {
     for (let i = 0; i < TUNING.enemyBullets.pool; i++) {
       this.enemyBullets.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, nearMissed: false });
     }
-    const enemyPool = 40;
+    const enemyPool = TUNING.sim.enemyPool;
     for (let i = 0; i < enemyPool; i++) {
       this.enemies.push(this.makeEnemy());
     }
@@ -284,11 +284,11 @@ export class GameSim {
     const D = TUNING.depot;
     for (const d of this.depots) {
       if (!d.active) continue;
-      if (d.y + D.halfH < this.camY - 24) {
+      if (d.y + D.halfH < this.camY - TUNING.sim.depotCullBehind) {
         d.active = false;
         continue;
       }
-      if (Math.abs(this.playerX - d.x) <= D.halfW + 3 && Math.abs(py - d.y) <= D.halfH + 2) overDepot = true;
+      if (Math.abs(this.playerX - d.x) <= D.halfW + TUNING.sim.depotPadX && Math.abs(py - d.y) <= D.halfH + TUNING.sim.depotPadY) overDepot = true;
     }
     const wasRefueling = this.refueling;
     this.refueling = overDepot && this.fuel < TUNING.fuel.max - 0.01;
@@ -508,7 +508,7 @@ export class GameSim {
         this.events.push({ type: 'section', section: this.sectionsPassed + 1 });
         this.events.push({ type: 'bridgePassed', x: (br.x0 + br.x1) / 2, y: br.y + br.h / 2 });
       }
-      if (br.y + br.h < this.camY - 36) br.active = false;
+      if (br.y + br.h < this.camY - TUNING.sim.bridgeCullBehind) br.active = false;
     }
   }
 
@@ -553,7 +553,7 @@ export class GameSim {
   private breakPlank(br: Bridge, idx: number): void {
     br.segAlive[idx] = 0;
     br.aliveCount--;
-    br.hitFlash = 0.12;
+    br.hitFlash = TUNING.sim.bridgeHitFlash;
     const cx = (br.segStart[idx] + br.segEnd[idx]) / 2;
     const cy = br.y + br.h / 2;
     this.events.push({ type: 'bridgeHit', x: cx, y: cy });
@@ -568,7 +568,7 @@ export class GameSim {
 
   private destroyEnemy(e: Enemy): void {
     e.active = false;
-    e.flash = 0.15;
+    e.flash = TUNING.sim.enemyHitFlash;
     this.scoreKill += TUNING.scoring[e.kind];
     this.killCounts[e.kind]++;
     this.events.push({ type: 'explode', x: e.x, y: e.y, size: 1, enemy: true });
@@ -577,7 +577,7 @@ export class GameSim {
   private updateEnemies(py: number): void {
     const E = TUNING.enemies;
     const P = TUNING.player;
-    const cullLo = this.camY - 32;
+    const cullLo = this.camY - TUNING.sim.cullBehind;
     const cullHi = this.camY + VIEW_H + CHUNK_H * 5;
     for (const e of this.enemies) {
       if (!e.active) continue;
@@ -586,11 +586,14 @@ export class GameSim {
         e.active = false;
         continue;
       }
+      // Enemies stay dormant until they are about to enter the view.
+      if (e.y > this.camY + VIEW_H + TUNING.sim.activateMargin) continue;
       switch (e.kind) {
         case 'helicopter': {
           let x = e.baseX + Math.sin(this.time * e.freq + e.phase) * e.amp;
-          if (x < 12) x = 12;
-          else if (x > VIEW_W - 12) x = VIEW_W - 12;
+          const hm = TUNING.sim.heliEdgeMargin;
+          if (x < hm) x = hm;
+          else if (x > VIEW_W - hm) x = VIEW_W - hm;
           e.x = x;
           break;
         }
@@ -612,8 +615,8 @@ export class GameSim {
         case 'jet': {
           e.y -= e.descendSpeed * STEP;
           const dx = this.playerX - e.x;
-          if (dx > 1) e.x = Math.min(VIEW_W - 10, e.x + E.jet.trackSpeed * STEP);
-          else if (dx < -1) e.x = Math.max(10, e.x - E.jet.trackSpeed * STEP);
+          if (dx > 1) e.x = Math.min(VIEW_W - TUNING.sim.jetEdgeMargin, e.x + E.jet.trackSpeed * STEP);
+          else if (dx < -1) e.x = Math.max(TUNING.sim.jetEdgeMargin, e.x - E.jet.trackSpeed * STEP);
           break;
         }
         case 'tank':
@@ -647,8 +650,8 @@ export class GameSim {
   private updateEnemyBullets(py: number): void {
     const B = TUNING.enemyBullets;
     const P = TUNING.player;
-    const maxY = this.camY + VIEW_H + 32;
-    const minY = this.camY - 24;
+    const maxY = this.camY + VIEW_H + TUNING.sim.bulletCullAhead;
+    const minY = this.camY - TUNING.sim.bulletCullBehind;
     for (const b of this.enemyBullets) {
       if (!b.active) continue;
       b.x += b.vx * STEP;
@@ -691,7 +694,7 @@ export class GameSim {
   private die(cause: DeathCause): void {
     if (this.mode !== 'playing' || this.invulnerable) return;
     this.mode = 'dying';
-    this.dyingTimer = 1.15;
+    this.dyingTimer = TUNING.sim.dyingSecs;
     this.deathCause = cause;
     this.refueling = false;
     this.events.push({ type: 'crash', x: this.playerX, y: this.playerY, cause });
