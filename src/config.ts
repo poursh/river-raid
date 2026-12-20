@@ -37,7 +37,7 @@ export const TUNING = {
     damping: 3.2, // throttle units / s^2 easing the change to a stop on release (speed holds)
     maxRate: 0.45, // throttle units / s, top rate of change
     lateralFollow: 0.5, // lateral top speed = 1 + lateralFollow * (throttle - 1), so slow is calmer, fast is snappier
-    fuelExp: 1, // fuel burn per second multiplies throttle^fuelExp
+    fuelExp: 2, // fuel burn per second multiplies throttle^fuelExp (2 = score per fuel is flat across speeds, so max is not free; time to empty is 1/throttle^2)
     scoreExp: 1, // distance score multiplies throttle^scoreExp
   },
   bullets: {

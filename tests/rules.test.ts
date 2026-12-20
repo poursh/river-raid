@@ -522,6 +522,47 @@ describe('throttle (PSP-7)', () => {
     expect(fast.score).toBeGreaterThan(slow.score);
   });
 
+  it('max throttle is not cheaper per unit of fuel than default (fuelExp makes speed cost fuel)', () => {
+    const def = mk();
+    const fast = mk();
+    def.throttle = T.default;
+    fast.throttle = T.max;
+    for (let i = 0; i < 120; i++) {
+      def.step(IDLE);
+      fast.step(IDLE);
+    }
+    const defFuelPerDist = (TUNING.fuel.start - def.fuel) / def.camY;
+    const fastFuelPerDist = (TUNING.fuel.start - fast.fuel) / fast.camY;
+    expect(fastFuelPerDist).toBeGreaterThan(defFuelPerDist);
+    const defScorePerFuel = def.scoreDist / (TUNING.fuel.start - def.fuel);
+    const fastScorePerFuel = fast.scoreDist / (TUNING.fuel.start - fast.fuel);
+    expect(fastScorePerFuel).toBeLessThanOrEqual(defScorePerFuel * 1.02);
+  });
+
+  it('a full tank lasts 1 / throttle^fuelExp as long at max as at default (README: about 59%)', () => {
+    // Ticks from a low tank to fuel death at a held throttle, in the straight, island-free opening stretch.
+    const ticksToEmpty = (throttle: number): number => {
+      const sim = fresh();
+      sim.fuel = 3;
+      sim.throttle = throttle;
+      let t = 0;
+      while (sim.mode === 'playing' && t < 60 * 20) {
+        clearThreats(sim);
+        for (const d of sim.depots) d.active = false;
+        sim.playerX = laneX(sim, sim.playerY);
+        sim.step(IDLE);
+        t++;
+      }
+      expect(sim.deathCause).toBe('fuel');
+      return t;
+    };
+    const atDefault = ticksToEmpty(T.default);
+    const atMax = ticksToEmpty(T.max);
+    const expected = 1 / Math.pow(T.max / T.default, T.fuelExp);
+    expect(expected).toBeCloseTo(0.59, 2); // the figure the README states, for fuelExp 2 and max 1.3
+    expect(Math.abs(atMax / atDefault - expected)).toBeLessThan(0.02);
+  });
+
   it('lateral top speed follows throttle', () => {
     const s = mk();
     s.throttle = T.min;
