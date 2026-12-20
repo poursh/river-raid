@@ -18,12 +18,21 @@ export const TUNING = {
     screenY: 178, // fixed screen row of the jet's centre
     halfW: 4,
     halfH: 5,
-    speed: 158, // px / s lateral (snappy)
+    maxSpeed: 105, // px / s lateral top speed (was 158 instant)
+    accel: 520, // px / s^2 while a direction is held
+    turnAccel: 900, // px / s^2 when reversing against current velocity
+    damping: 640, // px / s^2 braking when no direction is held
     minX: 12,
     maxX: VIEW_W - 12,
     fireCooldown: 0.135,
     bulletSpeed: 270, // world px / s forward
     muzzle: 8,
+  },
+  // Slow mode: chosen before a run (title / game-over screen, key S), locked while flying.
+  slow: {
+    lateral: 0.7, // multiplies player.maxSpeed
+    scroll: 0.65, // multiplies scroll speed
+    fuelDrain: 0.65, // multiplies fuel drain so a depot stays as reachable in time
   },
   bullets: {
     pool: 24,
@@ -109,20 +118,20 @@ export const TUNING = {
   river: {
     chunkH: 48,
     startCenter: 192,
-    startHalf: 38,
-    minHalf: 26,
-    maxHalf: 48,
+    startHalf: 76, // river half width, doubled from 38 / 26 / 48
+    minHalf: 52,
+    maxHalf: 96,
     maxTurnPerChunk: 30,
     bankMargin: 22,
-    minChannel: 16,
+    minChannel: 32, // doubled from 16
     warmupChunks: 2,
     diffDistance: 9000,
     maxAttempts: 6,
     island: {
       startChunk: 3,
       chance: 0.42,
-      minHalf: 5,
-      maxHalf: 9,
+      minHalf: 8,
+      maxHalf: 14,
       minLen: 14,
       maxLen: 26,
     },
@@ -130,8 +139,8 @@ export const TUNING = {
       firstChunk: 8,
       spacingMin: 9,
       spacingMax: 12,
-      minHalf: 28,
-      maxHalf: 40,
+      minHalf: 56,
+      maxHalf: 80,
     },
     depot: {
       firstChunk: 2,

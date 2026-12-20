@@ -394,13 +394,93 @@ describe('settings persistence', () => {
   });
 
   it('round-trips high score and toggles', () => {
-    saveSettings({ hi: 1234, mute: true, crt: false, reducedFlash: true });
-    expect(loadSettings()).toEqual({ hi: 1234, mute: true, crt: false, reducedFlash: true });
+    saveSettings({ hi: 1234, hiSlow: 99, slow: true, mute: true, crt: false, reducedFlash: true });
+    expect(loadSettings()).toEqual({ hi: 1234, hiSlow: 99, slow: true, mute: true, crt: false, reducedFlash: true });
   });
 
   it('falls back to defaults on missing or corrupt data', () => {
-    expect(loadSettings()).toEqual({ hi: 0, mute: false, crt: true, reducedFlash: false });
+    expect(loadSettings()).toEqual({ hi: 0, hiSlow: 0, slow: false, mute: false, crt: true, reducedFlash: false });
     localStorage.setItem('riverraid.neon.v1', '{not json');
     expect(loadSettings().hi).toBe(0);
+  });
+});
+
+describe('retune: wider river, smoothed steering, slow mode', () => {
+  const RIGHT: InputState = { left: false, right: true, fire: false };
+  const LEFT: InputState = { left: true, right: false, fire: false };
+
+  it('river is at least twice as wide as the original 52 px minimum on every row', () => {
+    for (const seed of [1, 7, 1982, 31337]) {
+      const sim = fresh(seed);
+      sim.gen.ensureGenerated(60 * 48);
+      const r = { left: 0, right: 0, islL: -1, islR: -1 };
+      for (let y = 0; y < 60 * 48; y++) {
+        expect(sim.gen.rowAt(y, r)).toBe(true);
+        expect(r.right - r.left + 1, `seed ${seed} row ${y}`).toBeGreaterThanOrEqual(104);
+        if (r.islL >= 0) {
+          expect(r.islL - r.left).toBeGreaterThanOrEqual(32);
+          expect(r.right - r.islR).toBeGreaterThanOrEqual(32);
+        }
+      }
+    }
+  });
+
+  it('lateral velocity ramps up with acceleration instead of jumping to full speed', () => {
+    const sim = fresh();
+    place(sim, sim.playerY, riverCentre(sim, sim.playerY));
+    sim.invulnerable = true;
+    sim.step(RIGHT);
+    expect(sim.playerVX).toBeGreaterThan(0);
+    expect(sim.playerVX).toBeLessThan(TUNING.player.maxSpeed * 0.2);
+    for (let i = 0; i < 20; i++) sim.step(RIGHT);
+    expect(sim.playerVX).toBeCloseTo(TUNING.player.maxSpeed, 5);
+  });
+
+  it('damps to a stop after release, with a short glide', () => {
+    const sim = fresh();
+    sim.invulnerable = true;
+    for (let i = 0; i < 60; i++) sim.step(RIGHT);
+    const x0 = sim.playerX;
+    sim.step(IDLE);
+    expect(sim.playerVX).toBeGreaterThan(0);
+    for (let i = 0; i < 60; i++) sim.step(IDLE);
+    expect(sim.playerVX).toBe(0);
+    const glide = sim.playerX - x0;
+    expect(glide).toBeGreaterThan(1);
+    expect(glide).toBeLessThan(15);
+  });
+
+  it('reversing brakes faster than coasting and never exceeds max speed', () => {
+    const sim = fresh();
+    sim.invulnerable = true;
+    for (let i = 0; i < 60; i++) sim.step(RIGHT);
+    let peak = 0;
+    for (let i = 0; i < 10; i++) {
+      sim.step(LEFT);
+      peak = Math.max(peak, Math.abs(sim.playerVX));
+    }
+    expect(sim.playerVX).toBeLessThan(TUNING.player.maxSpeed - 1.5 * TUNING.player.turnAccel / 60 * 5);
+    expect(peak).toBeLessThanOrEqual(TUNING.player.maxSpeed + 1e-9);
+  });
+
+  it('slow mode cuts lateral speed, scroll speed and fuel drain, and resets with the run', () => {
+    const fast = fresh();
+    const slow = new GameSim(1982);
+    slow.reset(1982, true);
+    expect(slow.slow).toBe(true);
+    fast.invulnerable = slow.invulnerable = true;
+    fast.step(IDLE);
+    slow.step(IDLE);
+    expect(slow.speed).toBeCloseTo(fast.speed * TUNING.slow.scroll, 5);
+    for (let i = 0; i < 20; i++) {
+      fast.step(RIGHT);
+      slow.step(RIGHT);
+    }
+    expect(slow.playerVX).toBeCloseTo(TUNING.player.maxSpeed * TUNING.slow.lateral, 5);
+    expect(slow.camY).toBeLessThan(fast.camY);
+    expect(TUNING.fuel.start - slow.fuel).toBeLessThan(TUNING.fuel.start - fast.fuel);
+    slow.reset(1982);
+    expect(slow.slow).toBe(false);
+    expect(slow.playerVX).toBe(0);
   });
 });

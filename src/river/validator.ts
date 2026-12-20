@@ -8,12 +8,12 @@
 import { VIEW_W } from '../config';
 
 export const RULES = {
-  minWidth: 45, // every row's river must be at least this wide
-  minChannel: 16, // every island channel must be at least this wide
+  minWidth: 90, // every row's river must be at least this wide (doubled from 45)
+  minChannel: 32, // every island channel must be at least this wide
   maxRowStep: 2.5, // max centre shift between adjacent rows
-  minSpan: 16, // widest contiguous water span per row
+  minSpan: 32, // widest contiguous water span per row
   bankMargin: 16,
-  bridgeMinWidth: 57,
+  bridgeMinWidth: 113, // 2 * bridge.minHalf + 1
   jetHalf: 4.5, // half width used by the passability corridor
   step: 3, // px a jet centre may shift per world row
 } as const;

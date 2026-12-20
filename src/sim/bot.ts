@@ -263,6 +263,25 @@ export function botInput(sim: GameSim): InputState {
     }
   }
 
+  // Closed bridge ahead: aim for the middle of the nearest open lane early, so slow
+  // lateral acceleration has time to line the jet up.
+  let wantW = 0.6;
+  for (let bi = 0; bi < sim.bridges.length && bi < 4; bi++) {
+    const br = sim.bridges[bi];
+    if (!br.active) continue;
+    const dy = br.y - py;
+    if (dy < 0 || dy > 110) continue;
+    let bd = Infinity;
+    for (let k = 0; k < winN[bi]; k++) {
+      const mid = (winLo[bi * MAX_WIN + k] + winHi[bi * MAX_WIN + k]) / 2;
+      if (Math.abs(mid - px) < bd) {
+        bd = Math.abs(mid - px);
+        want = mid;
+        wantW = 2.5;
+      }
+    }
+  }
+
   let best = -1;
   let bestScore = Infinity;
   for (let b = Math.max(0, bp - 3); b <= Math.min(NB - 1, bp + 3); b++) {
@@ -272,7 +291,7 @@ export function botInput(sim: GameSim): InputState {
     for (let k = 1; k <= 5 && b - k >= 0 && viable[probe * NB + b - k]; k++) slack++;
     for (let k = 1; k <= 5 && b + k < NB && viable[probe * NB + b + k]; k++) slack++;
     const x = b * BIN + BIN / 2;
-    const score = Math.abs(x - want) * 0.6 + Math.abs(b - bp) * 0.8 - Math.min(slack, 6) * 1.2;
+    const score = Math.abs(x - want) * wantW + Math.abs(b - bp) * 0.8 - Math.min(slack, 6) * 1.2;
     if (score < bestScore) {
       bestScore = score;
       best = b;
@@ -294,16 +313,19 @@ export function botInput(sim: GameSim): InputState {
   }
 
   let dir = 0;
+  const P = TUNING.player;
+  const vmax = P.maxSpeed * (sim.slow ? TUNING.slow.lateral : 1);
+  const stepPx = vmax / 60;
   if (best >= 0) {
-    const dx = best * BIN + BIN / 2 - px;
-    const stepPx = TUNING.player.speed / 60;
-    if (dx > stepPx * 0.5) dir = 1;
-    else if (dx < -stepPx * 0.5) dir = -1;
+    // Steer toward the target bin, braking early: where would we stop if we let go now?
+    const vx = sim.playerVX;
+    const stopX = px + (vx * Math.abs(vx)) / (2 * P.damping);
+    const dx = best * BIN + BIN / 2 - stopX;
+    if (dx > 1.5) dir = 1;
+    else if (dx < -1.5) dir = -1;
   }
-  // Never step sideways into terrain beside or just behind the jet.
-  if (dir !== 0) {
-    const stepPx = TUNING.player.speed / 60;
-    if (!bodyClear(sim, px + dir * stepPx, py)) dir = 0;
-  }
+  // Never drift sideways into terrain beside or just behind the jet.
+  const lookX = px + sim.playerVX * 0.12;
+  if (!bodyClear(sim, lookX + (dir !== 0 ? dir * stepPx : 0), py)) dir = 0;
   return { left: dir < 0, right: dir > 0, fire: true };
 }
