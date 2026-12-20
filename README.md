@@ -54,7 +54,7 @@ Up / Down change flight speed in flight. This replaces the PSP-4 slow mode (togg
 
 - `throttle` is a multiplier on the distance-ramped scroll speed. `min` 0.6, `default` 1 (the PSP-4 speed), `max` 1.3. The HUD shows `SPEED nnn%`.
 - Easing matches the steering: holding Up/Down accelerates the rate of change (`accel` 1.4/s^2, top `maxRate` 0.45/s); on release `damping` 3.2/s^2 eases it to a stop, so speed holds. Clamped to `[min, max]`.
-- **Fuel:** burn per second = `fuel.drainPerSec` x `throttle^fuelExp` (`fuelExp` 1). Fuel burned per distance flown is therefore the same at any speed; faster just burns it quicker per second.
+- **Fuel:** burn per second = `fuel.drainPerSec` x `throttle^fuelExp` (`fuelExp` 2). Fuel burned per distance flown scales with `throttle^(fuelExp - 1)`, so flying faster costs more fuel per distance: at max (1.3) a tank lasts about 59% as long as at default, and score per unit of fuel is the same at every speed. Max is therefore not free; it pays only if you can keep finding depots.
 - **Score:** distance points = (distance / `scoring.distanceUnit`) x `throttle^scoreExp` (`scoreExp` 1), accumulated per tick. Kill points are not scaled.
 - **Lateral speed** follows the throttle gently: top speed x `1 + lateralFollow x (throttle - 1)` (`lateralFollow` 0.5), so low speed is calmer and high speed snappier.
 - **Spawns** are placed per distance in the generated chunks, so enemy and depot density per distance is the same at every speed.

@@ -522,6 +522,23 @@ describe('throttle (PSP-7)', () => {
     expect(fast.score).toBeGreaterThan(slow.score);
   });
 
+  it('max throttle is not cheaper per unit of fuel than default (fuelExp makes speed cost fuel)', () => {
+    const def = mk();
+    const fast = mk();
+    def.throttle = T.default;
+    fast.throttle = T.max;
+    for (let i = 0; i < 120; i++) {
+      def.step(IDLE);
+      fast.step(IDLE);
+    }
+    const defFuelPerDist = (TUNING.fuel.start - def.fuel) / def.camY;
+    const fastFuelPerDist = (TUNING.fuel.start - fast.fuel) / fast.camY;
+    expect(fastFuelPerDist).toBeGreaterThan(defFuelPerDist);
+    const defScorePerFuel = def.scoreDist / (TUNING.fuel.start - def.fuel);
+    const fastScorePerFuel = fast.scoreDist / (TUNING.fuel.start - fast.fuel);
+    expect(fastScorePerFuel).toBeLessThanOrEqual(defScorePerFuel * 1.02);
+  });
+
   it('lateral top speed follows throttle', () => {
     const s = mk();
     s.throttle = T.min;
