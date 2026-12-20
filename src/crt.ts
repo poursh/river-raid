@@ -64,3 +64,12 @@ export class CRTPipeline extends Phaser.Renderer.WebGL.Pipelines.PostFXPipeline 
     this.set1f('uVig', f.vignetteStrength);
   }
 }
+
+// Register the CRT post pipeline once. Called from GameScene.applyCrt(): the
+// scene's create() runs before Game's postBoot callback, so registering there
+// left the first applyCrt() with no pipeline to attach.
+export function ensureCrtPipeline(renderer: Phaser.Renderer.Canvas.CanvasRenderer | Phaser.Renderer.WebGL.WebGLRenderer): void {
+  if (renderer.type !== Phaser.WEBGL) return;
+  const pm = (renderer as Phaser.Renderer.WebGL.WebGLRenderer).pipelines;
+  if (!pm.postPipelineClasses.has(CRT_KEY)) pm.addPostPipeline(CRT_KEY, CRTPipeline);
+}
