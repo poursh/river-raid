@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { TUNING, VIEW_H } from '../src/config';
 import { botInput } from '../src/sim/bot';
 import { GameSim, type DeathCause, type EnemyKind, type InputState } from '../src/sim/sim';
-import { loadSettings, saveSettings } from '../src/settings';
+import { clampVolume, loadSettings, musicLevel, saveSettings, stepVolume } from '../src/settings';
 
 const IDLE: InputState = { left: false, right: false, fire: false };
 const FIRE: InputState = { left: false, right: false, fire: true };
@@ -394,12 +394,12 @@ describe('settings persistence', () => {
   });
 
   it('round-trips high score and toggles', () => {
-    saveSettings({ hi: 1234, mute: true, crt: false, reducedFlash: true });
-    expect(loadSettings()).toEqual({ hi: 1234, mute: true, crt: false, reducedFlash: true });
+    saveSettings({ hi: 1234, mute: true, musicMute: true, musicVolume: 0.3, crt: false, reducedFlash: true });
+    expect(loadSettings()).toEqual({ hi: 1234, mute: true, musicMute: true, musicVolume: 0.3, crt: false, reducedFlash: true });
   });
 
   it('falls back to defaults on missing or corrupt data', () => {
-    expect(loadSettings()).toEqual({ hi: 0, mute: false, crt: true, reducedFlash: false });
+    expect(loadSettings()).toEqual({ hi: 0, mute: false, musicMute: false, musicVolume: 0.7, crt: true, reducedFlash: false });
     localStorage.setItem('riverraid.neon.v1', '{not json');
     expect(loadSettings().hi).toBe(0);
   });
@@ -591,5 +591,61 @@ describe('throttle (PSP-7)', () => {
     expect(s.throttle).toBe(T.default);
     expect(s.throttleV).toBe(0);
     expect(s.scoreDist).toBe(0);
+  });
+});
+
+describe('music settings and mute logic', () => {
+  it('old saved settings without music keys get music defaults', () => {
+    localStorage.setItem('riverraid.neon.v1', JSON.stringify({ hi: 5, mute: true, crt: true, reducedFlash: false }));
+    const s = loadSettings();
+    expect(s.musicMute).toBe(false);
+    expect(s.musicVolume).toBe(0.7);
+    expect(s.mute).toBe(true);
+  });
+
+  it('volume clamps to 0..1 and snaps to 0.1 steps; junk falls back to default', () => {
+    expect(clampVolume(5)).toBe(1);
+    expect(clampVolume(-2)).toBe(0);
+    expect(clampVolume(0.34)).toBe(0.3);
+    expect(clampVolume('x')).toBe(0.7);
+    expect(clampVolume(NaN)).toBe(0.7);
+    localStorage.setItem('riverraid.neon.v1', JSON.stringify({ musicVolume: 9 }));
+    expect(loadSettings().musicVolume).toBe(1);
+  });
+
+  it('volume steps stop at both ends', () => {
+    expect(stepVolume(0.7, 1)).toBe(0.8);
+    expect(stepVolume(0.3, -1)).toBe(0.2);
+    expect(stepVolume(1, 1)).toBe(1);
+    expect(stepVolume(0, -1)).toBe(0);
+    let v = 0;
+    for (let i = 0; i < 10; i++) v = stepVolume(v, 1);
+    expect(v).toBe(1);
+  });
+
+  it('music mute and SFX mute are independent', () => {
+    const base = { musicMute: false, musicVolume: 0.5 };
+    expect(musicLevel(base, 0.6)).toBeCloseTo(0.3);
+    expect(musicLevel({ ...base, musicMute: true }, 0.6)).toBe(0);
+    // SFX mute is a different field and does not enter the music level.
+    expect(musicLevel({ ...base, mute: true } as typeof base, 0.6)).toBeCloseTo(0.3);
+    expect(musicLevel({ musicMute: false, musicVolume: 0 }, 0.6)).toBe(0);
+  });
+});
+
+describe('music pattern', () => {
+  it('every step is valid and the loop has melody, bass and (play only) drums', async () => {
+    const { TRACKS, LOOP_STEPS, notesAt, midiToHz } = await import('../src/music');
+    expect(LOOP_STEPS).toBe(64);
+    for (const t of [TRACKS.title, TRACKS.play]) {
+      const kinds = new Set<string>();
+      for (let i = 0; i < LOOP_STEPS * 2; i++) for (const n of notesAt(t, i)) {
+        kinds.add(n.kind);
+        if (n.kind !== 'kick' && n.kind !== 'hat') expect(midiToHz(n.midi)).toBeGreaterThan(20);
+      }
+      expect(kinds.has('lead') && kinds.has('bass') && kinds.has('arp')).toBe(true);
+      expect(kinds.has('kick')).toBe(t.drums);
+    }
+    expect(notesAt(TRACKS.play, 0)).toEqual(notesAt(TRACKS.play, LOOP_STEPS));
   });
 });

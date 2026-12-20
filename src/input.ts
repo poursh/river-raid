@@ -4,7 +4,7 @@
 import Phaser from 'phaser';
 import type { InputState } from './sim/sim';
 
-export type Action = 'start' | 'pause' | 'mute' | 'crt' | 'flash';
+export type Action = 'start' | 'pause' | 'mute' | 'musicMute' | 'volUp' | 'volDown' | 'crt' | 'flash';
 
 export interface InputSource {
   poll(out: InputState): void;
@@ -38,6 +38,9 @@ export class KeyboardInput implements InputSource {
       start: [mk(K.ENTER), mk(K.SPACE)],
       pause: [mk(K.P), mk(K.ESC)],
       mute: [mk(K.M)],
+      musicMute: [mk(K.N)],
+      volUp: [mk(K.CLOSED_BRACKET)],
+      volDown: [mk(K.OPEN_BRACKET)],
       crt: [mk(K.C)],
       flash: [mk(K.F)],
     };
