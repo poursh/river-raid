@@ -1,0 +1,26 @@
+{
+  "name": "river-raid-demo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "River Raid one-day internal demo: seeded procedural river, one-life arcade, neon/CRT pixel art.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "sweep": "vitest run tests/generator.test.ts --reporter=verbose",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "phaser": "3.90.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^5.9.2",
+    "vite": "^7.3.8",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}
