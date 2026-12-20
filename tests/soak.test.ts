@@ -13,7 +13,7 @@ describe.skipIf(!process.env.SOAK)('autopilot soak (evidence)', () => {
     const causes: Record<string, number> = {};
     for (let s = 1; s <= SEEDS; s++) {
       const sim = new GameSim(s);
-      sim.reset(s, !!process.env.SOAK_SLOW);
+      sim.reset(s);
       let t = 0;
       for (let i = 0; i < SECONDS * 60 && sim.mode === 'playing'; i++) {
         sim.step(botInput(sim));

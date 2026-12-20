@@ -25,7 +25,8 @@ npm test           # generator sweep + sim tests
 | M | Mute |
 | C | CRT post pass on/off (off = low-quality path, no post effect) |
 | F | Reduced flash (no white flashes or fuel blink, much lighter shake) |
-| S | Slow mode on/off. Only on the title or game-over screen; locked during a run |
+| Up / W | Throttle up: faster flight (hold to ease up, release to hold speed) |
+| Down / S | Throttle down: slower flight |
 
 Settings and the high score persist in `localStorage`.
 
@@ -34,7 +35,7 @@ Settings and the high score persist in `localStorage`.
 - One life. Terrain, enemies and shells all end the run immediately.
 - Fuel drains constantly. Fly over a depot to refuel. Empty tank ends the run.
 - Bridges block the river. Shoot a plank open, then fly through the gap. Each bridge you pass starts a new section.
-- Score = distance + kills (tank 25, ship 50, helicopter 60, jet 100, bridge 500).
+- Score = distance x throttle + kills (tank 25, ship 50, helicopter 60, jet 100, bridge 500). See Throttle below.
 - Difficulty and scroll speed ramp with distance.
 
 ## Difficulty tuning (PSP-4)
@@ -43,10 +44,23 @@ Playtest feedback was a too-narrow river and too-twitchy steering. All values li
 
 - **River width doubled** inside the same 384 px view (the jet sprite keeps its size): `river.startHalf` 76, `minHalf` 52, `maxHalf` 96 (was 38/26/48), bridges `bridge.minHalf/maxHalf` 56/80, island channels `river.minChannel` 32, islands `island.minHalf/maxHalf` 8/14. Validator: `RULES.minWidth` 90, `minChannel` 32, `minSpan` 32, `bridgeMinWidth` 113. The 100-seed sweep still shows zero impossible sections and zero fallbacks.
 - **Smoothed steering** replaces instant full speed: `player.maxSpeed` 105 px/s (was 158), `accel` 520, `turnAccel` 900 (reversing), `damping` 640 (braking on release), all px/s^2. Velocity is `sim.playerVX`; hitting a bank edge zeroes it.
-- **Slow mode** (`S`, title or game-over screen only): `slow.lateral` 0.7 x lateral top speed, `slow.scroll` 0.65 x scroll speed, `slow.fuelDrain` 0.65 x fuel drain (so depots stay as reachable in time). The HUD shows `SLOW MODE` and `SLOW HI`. Slow runs keep a separate high score (`hiSlow`); the choice persists in `localStorage`. It is locked mid-run so a run cannot mix scoring regimes.
 - Jet hitbox unchanged (`player.halfW/halfH`); wider river and smoothing were enough to ship, so the optional hitbox change was cut.
 
-`npm run soak` runs the autopilot over 30 seeds for up to 120 s and prints survival (`SOAK_SLOW=1` for slow mode). It is evidence only, not a gate.
+`npm run soak` runs the autopilot (always at the default speed) over 30 seeds for up to 120 s and prints survival. It is evidence only, not a gate.
+
+## Throttle (PSP-7)
+
+Up / Down change flight speed in flight. This replaces the PSP-4 slow mode (toggle, `hiSlow` setting and `SLOW` HUD are gone). All values are in `TUNING.throttle` (`src/config.ts`).
+
+- `throttle` is a multiplier on the distance-ramped scroll speed. `min` 0.6, `default` 1 (the PSP-4 speed), `max` 1.3. The HUD shows `SPEED nnn%`.
+- Easing matches the steering: holding Up/Down accelerates the rate of change (`accel` 1.4/s^2, top `maxRate` 0.45/s); on release `damping` 3.2/s^2 eases it to a stop, so speed holds. Clamped to `[min, max]`.
+- **Fuel:** burn per second = `fuel.drainPerSec` x `throttle^fuelExp` (`fuelExp` 1). Fuel burned per distance flown is therefore the same at any speed; faster just burns it quicker per second.
+- **Score:** distance points = (distance / `scoring.distanceUnit`) x `throttle^scoreExp` (`scoreExp` 1), accumulated per tick. Kill points are not scaled.
+- **Lateral speed** follows the throttle gently: top speed x `1 + lateralFollow x (throttle - 1)` (`lateralFollow` 0.5), so low speed is calmer and high speed snappier.
+- **Spawns** are placed per distance in the generated chunks, so enemy and depot density per distance is the same at every speed.
+- **Runs:** throttle resets to the default at the start of every run (and after game over). The autopilot never touches Up/Down.
+- **High score:** one table. Distance score already scales with speed, so low-speed runs are not separated or flagged.
+- Up no longer fires; fire is Space / Z / X / J.
 
 ## Layout
 

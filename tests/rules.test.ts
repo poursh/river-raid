@@ -394,18 +394,18 @@ describe('settings persistence', () => {
   });
 
   it('round-trips high score and toggles', () => {
-    saveSettings({ hi: 1234, hiSlow: 99, slow: true, mute: true, crt: false, reducedFlash: true });
-    expect(loadSettings()).toEqual({ hi: 1234, hiSlow: 99, slow: true, mute: true, crt: false, reducedFlash: true });
+    saveSettings({ hi: 1234, mute: true, crt: false, reducedFlash: true });
+    expect(loadSettings()).toEqual({ hi: 1234, mute: true, crt: false, reducedFlash: true });
   });
 
   it('falls back to defaults on missing or corrupt data', () => {
-    expect(loadSettings()).toEqual({ hi: 0, hiSlow: 0, slow: false, mute: false, crt: true, reducedFlash: false });
+    expect(loadSettings()).toEqual({ hi: 0, mute: false, crt: true, reducedFlash: false });
     localStorage.setItem('riverraid.neon.v1', '{not json');
     expect(loadSettings().hi).toBe(0);
   });
 });
 
-describe('retune: wider river, smoothed steering, slow mode', () => {
+describe('retune: wider river, smoothed steering', () => {
   const RIGHT: InputState = { left: false, right: true, fire: false };
   const LEFT: InputState = { left: true, right: false, fire: false };
 
@@ -463,24 +463,92 @@ describe('retune: wider river, smoothed steering, slow mode', () => {
     expect(peak).toBeLessThanOrEqual(TUNING.player.maxSpeed + 1e-9);
   });
 
-  it('slow mode cuts lateral speed, scroll speed and fuel drain, and resets with the run', () => {
-    const fast = fresh();
-    const slow = new GameSim(1982);
-    slow.reset(1982, true);
-    expect(slow.slow).toBe(true);
-    fast.invulnerable = slow.invulnerable = true;
-    fast.step(IDLE);
-    slow.step(IDLE);
-    expect(slow.speed).toBeCloseTo(fast.speed * TUNING.slow.scroll, 5);
-    for (let i = 0; i < 20; i++) {
-      fast.step(RIGHT);
-      slow.step(RIGHT);
+});
+
+describe('throttle (PSP-7)', () => {
+  const UP: InputState = { left: false, right: false, fire: false, up: true };
+  const DOWN: InputState = { left: false, right: false, fire: false, down: true };
+  const T = TUNING.throttle;
+  const mk = (): GameSim => {
+    const s = new GameSim(1982);
+    s.reset(1982);
+    s.invulnerable = true;
+    return s;
+  };
+
+  it('starts at the default speed with no input', () => {
+    const s = mk();
+    for (let i = 0; i < 30; i++) s.step(IDLE);
+    expect(s.throttle).toBe(T.default);
+    expect(Math.abs(s.speed - TUNING.scroll.baseSpeed)).toBeLessThan(0.5);
+  });
+
+  it('clamps to min and max', () => {
+    const s = mk();
+    for (let i = 0; i < 600; i++) s.step(UP);
+    expect(s.throttle).toBe(T.max);
+    for (let i = 0; i < 1200; i++) s.step(DOWN);
+    expect(s.throttle).toBe(T.min);
+  });
+
+  it('eases: rate ramps up, speed holds after release', () => {
+    const s = mk();
+    s.step(UP);
+    expect(s.throttleV).toBeGreaterThan(0);
+    expect(s.throttleV).toBeLessThan(T.maxRate * 0.2);
+    for (let i = 0; i < 25; i++) s.step(UP);
+    expect(s.throttleV).toBeCloseTo(T.maxRate, 5);
+    for (let i = 0; i < 60; i++) s.step(IDLE);
+    expect(s.throttleV).toBe(0);
+    const held = s.throttle;
+    expect(held).toBeGreaterThan(T.default);
+    for (let i = 0; i < 60; i++) s.step(IDLE);
+    expect(s.throttle).toBe(held);
+  });
+
+  it('fuel burn and distance score scale with speed', () => {
+    const fast = mk();
+    const slow = mk();
+    fast.throttle = T.max;
+    slow.throttle = T.min;
+    for (let i = 0; i < 120; i++) {
+      fast.step(IDLE);
+      slow.step(IDLE);
     }
-    expect(slow.playerVX).toBeCloseTo(TUNING.player.maxSpeed * TUNING.slow.lateral, 5);
-    expect(slow.camY).toBeLessThan(fast.camY);
-    expect(TUNING.fuel.start - slow.fuel).toBeLessThan(TUNING.fuel.start - fast.fuel);
-    slow.reset(1982);
-    expect(slow.slow).toBe(false);
-    expect(slow.playerVX).toBe(0);
+    expect(TUNING.fuel.start - fast.fuel).toBeGreaterThan(TUNING.fuel.start - slow.fuel);
+    expect(fast.camY).toBeGreaterThan(slow.camY);
+    // per distance, score pays more at higher throttle
+    expect(fast.scoreDist / fast.camY).toBeGreaterThan(slow.scoreDist / slow.camY);
+    expect(fast.score).toBeGreaterThan(slow.score);
+  });
+
+  it('lateral top speed follows throttle', () => {
+    const s = mk();
+    s.throttle = T.min;
+    for (let i = 0; i < 40; i++) s.step({ left: false, right: true, fire: false });
+    expect(s.playerVX).toBeCloseTo(TUNING.player.maxSpeed * (1 + T.lateralFollow * (T.min - 1)), 5);
+  });
+
+  it('spawn layout per distance is independent of speed', () => {
+    const a = mk();
+    const b = mk();
+    b.throttle = T.max;
+    while (a.camY < 3000) a.step(IDLE);
+    while (b.camY < 3000) b.step(IDLE);
+    const idx = Math.floor(3000 / 48) + 2;
+    expect(a.gen.chunks.get(idx)!.objects).toEqual(b.gen.chunks.get(idx)!.objects);
+    // Enemies spawned so far sit at the same world rows (spawns are per distance, not per second).
+    const rows = (s: GameSim) => s.enemies.filter((e) => e.active).map((e) => e.kind).sort().join(',');
+    expect(rows(a)).toBe(rows(b));
+  });
+
+  it('resets to the default each run', () => {
+    const s = mk();
+    for (let i = 0; i < 100; i++) s.step(UP);
+    expect(s.throttle).toBeGreaterThan(T.default);
+    s.reset(1982);
+    expect(s.throttle).toBe(T.default);
+    expect(s.throttleV).toBe(0);
+    expect(s.scoreDist).toBe(0);
   });
 });
