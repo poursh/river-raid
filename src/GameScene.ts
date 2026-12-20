@@ -5,7 +5,7 @@ import Phaser from 'phaser';
 import { Sfx } from './audio';
 import { PAL, bootArt, makeChunkCanvas } from './art';
 import { CHUNK_H, FX, TUNING, VIEW_H, VIEW_W } from './config';
-import { CRTPipeline, CRT_KEY } from './crt';
+import { CRT_KEY, ensureCrtPipeline } from './crt';
 import { KeyboardInput, type InputSource } from './input';
 import { Label } from './label';
 import { botInput } from './sim/bot';
@@ -224,10 +224,7 @@ export class GameScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const gl = this.game.renderer.type === Phaser.WEBGL;
     if (!gl) return;
-    // Register here, not only in main.ts postBoot: scene create can run before
-    // postBoot, and setPostPipeline silently no-ops for an unknown key (PSP-6).
-    const pipes = (this.game.renderer as Phaser.Renderer.WebGL.WebGLRenderer).pipelines;
-    if (!pipes.postPipelineClasses.has(CRT_KEY)) pipes.addPostPipeline(CRT_KEY, CRTPipeline);
+    ensureCrtPipeline(this.game.renderer);
     cam.resetPostPipeline();
     if (this.settings.crt) cam.setPostPipeline(CRT_KEY);
   }
