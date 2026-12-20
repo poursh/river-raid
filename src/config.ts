@@ -28,11 +28,17 @@ export const TUNING = {
     bulletSpeed: 270, // world px / s forward
     muzzle: 8,
   },
-  // Slow mode: chosen before a run (title / game-over screen, key S), locked while flying.
-  slow: {
-    lateral: 0.7, // multiplies player.maxSpeed
-    scroll: 0.65, // multiplies scroll speed
-    fuelDrain: 0.65, // multiplies fuel drain so a depot stays as reachable in time
+  // Throttle: Up / Down change flight speed in flight. Multiplies the distance-ramped scroll speed.
+  throttle: {
+    min: 0.6, // low end (replaces PSP-4 slow mode, which was 0.65)
+    default: 1, // = the PSP-4 speed; runs and the autopilot start here
+    max: 1.3, // conservative; tune after playtest
+    accel: 1.4, // throttle units / s^2 while Up or Down is held
+    damping: 3.2, // throttle units / s^2 easing the change to a stop on release (speed holds)
+    maxRate: 0.45, // throttle units / s, top rate of change
+    lateralFollow: 0.5, // lateral top speed = 1 + lateralFollow * (throttle - 1), so slow is calmer, fast is snappier
+    fuelExp: 1, // fuel burn per second multiplies throttle^fuelExp
+    scoreExp: 1, // distance score multiplies throttle^scoreExp
   },
   bullets: {
     pool: 24,

@@ -9,6 +9,10 @@ export interface InputState {
   left: boolean;
   right: boolean;
   fire: boolean;
+  /** Throttle up (Up / W). Optional so the autopilot stays at the default speed. */
+  up?: boolean;
+  /** Throttle down (Down / S). */
+  down?: boolean;
 }
 
 export type SimMode = 'attract' | 'playing' | 'dying' | 'gameover';
@@ -117,8 +121,12 @@ export class GameSim {
   sectionsPassed = 0;
   playerX: number = TUNING.river.startCenter;
   playerVX = 0;
-  /** Slow mode for this run. Set by reset(); locked while flying. */
-  slow = false;
+  /** Flight speed multiplier (Up / Down). Resets to the default each run. */
+  throttle: number = TUNING.throttle.default;
+  /** Rate of change of throttle, for easing. */
+  throttleV = 0;
+  /** Fractional distance score, scaled by throttle. */
+  scoreDist = 0;
   fireTimer = 0;
   dyingTimer = 0;
   deathCause: DeathCause | null = null;
@@ -205,7 +213,7 @@ export class GameSim {
   }
 
   get score(): number {
-    return Math.floor(this.distance / TUNING.scoring.distanceUnit) + this.scoreKill;
+    return Math.floor(this.scoreDist) + this.scoreKill;
   }
 
   get difficulty(): number {
@@ -217,8 +225,10 @@ export class GameSim {
   }
 
   /** Begin a fresh run on the given seed. */
-  reset(seed: number, slow = false): void {
-    this.slow = slow;
+  reset(seed: number): void {
+    this.throttle = TUNING.throttle.default;
+    this.throttleV = 0;
+    this.scoreDist = 0;
     this.playerVX = 0;
     this.seed = seed >>> 0;
     this.mode = 'playing';
@@ -250,6 +260,30 @@ export class GameSim {
     this.ensureChunks();
   }
 
+  /** Lateral top speed multiplier that follows the throttle. */
+  get lateralScale(): number {
+    return 1 + TUNING.throttle.lateralFollow * (this.throttle - 1);
+  }
+
+  /** Accelerate the throttle toward Up / Down, ease to a stop on release, clamp to [min, max]. */
+  private stepThrottle(input: InputState, dt: number): void {
+    const T = TUNING.throttle;
+    const dir = (input.up ? 1 : 0) - (input.down ? 1 : 0);
+    const target = dir * T.maxRate;
+    const rate = dir === 0 ? T.damping : T.accel;
+    const dv = rate * dt;
+    if (this.throttleV < target) this.throttleV = Math.min(target, this.throttleV + dv);
+    else if (this.throttleV > target) this.throttleV = Math.max(target, this.throttleV - dv);
+    this.throttle += this.throttleV * dt;
+    if (this.throttle < T.min) {
+      this.throttle = T.min;
+      this.throttleV = 0;
+    } else if (this.throttle > T.max) {
+      this.throttle = T.max;
+      this.throttleV = 0;
+    }
+  }
+
   /** Step one fixed 60 Hz tick. Events from this tick are in `events`. */
   step(input: InputState): void {
     this.events.length = 0;
@@ -270,8 +304,10 @@ export class GameSim {
 
     this.time += dt;
     const sc = TUNING.scroll;
-    this.speed = (sc.baseSpeed + (sc.maxSpeed - sc.baseSpeed) * clamp01(this.camY / sc.rampDistance)) * (this.slow ? TUNING.slow.scroll : 1);
+    this.stepThrottle(input, dt);
+    this.speed = (sc.baseSpeed + (sc.maxSpeed - sc.baseSpeed) * clamp01(this.camY / sc.rampDistance)) * this.throttle;
     this.camY += this.speed * dt;
+    this.scoreDist += (this.speed * dt / TUNING.scoring.distanceUnit) * Math.pow(this.throttle, TUNING.throttle.scoreExp);
     this.distance = this.camY;
     this.ensureChunks();
 
@@ -279,7 +315,7 @@ export class GameSim {
     const py = this.playerY;
     const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     // Accelerate toward the held direction; brake (damping) when none is held.
-    const vmax = P.maxSpeed * (this.slow ? TUNING.slow.lateral : 1);
+    const vmax = P.maxSpeed * this.lateralScale;
     const target = dir * vmax;
     let rate: number = P.accel;
     if (dir === 0) rate = P.damping;
@@ -311,7 +347,7 @@ export class GameSim {
     this.refueling = overDepot && this.fuel < TUNING.fuel.max - 0.01;
     if (this.refueling && !wasRefueling) this.events.push({ type: 'refuelStart' });
     if (overDepot) this.fuel += TUNING.fuel.refuelPerSec * dt;
-    else this.fuel -= TUNING.fuel.drainPerSec * (this.slow ? TUNING.slow.fuelDrain : 1) * dt;
+    else this.fuel -= TUNING.fuel.drainPerSec * Math.pow(this.throttle, TUNING.throttle.fuelExp) * dt;
     if (this.fuel > TUNING.fuel.max) this.fuel = TUNING.fuel.max;
     if (this.fuel <= 0) {
       this.fuel = 0;

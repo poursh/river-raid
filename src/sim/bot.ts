@@ -314,7 +314,7 @@ export function botInput(sim: GameSim): InputState {
 
   let dir = 0;
   const P = TUNING.player;
-  const vmax = P.maxSpeed * (sim.slow ? TUNING.slow.lateral : 1);
+  const vmax = P.maxSpeed * sim.lateralScale;
   const stepPx = vmax / 60;
   if (best >= 0) {
     // Steer toward the target bin, braking early: where would we stop if we let go now?

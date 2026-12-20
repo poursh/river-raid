@@ -4,7 +4,7 @@
 import Phaser from 'phaser';
 import type { InputState } from './sim/sim';
 
-export type Action = 'start' | 'pause' | 'mute' | 'crt' | 'flash' | 'slow';
+export type Action = 'start' | 'pause' | 'mute' | 'crt' | 'flash';
 
 export interface InputSource {
   poll(out: InputState): void;
@@ -31,6 +31,8 @@ export class KeyboardInput implements InputSource {
       j: mk(K.J),
       up: mk(K.UP),
       w: mk(K.W),
+      down: mk(K.DOWN),
+      s: mk(K.S),
     };
     this.act = {
       start: [mk(K.ENTER), mk(K.SPACE)],
@@ -38,7 +40,6 @@ export class KeyboardInput implements InputSource {
       mute: [mk(K.M)],
       crt: [mk(K.C)],
       flash: [mk(K.F)],
-      slow: [mk(K.S)],
     };
   }
 
@@ -46,7 +47,9 @@ export class KeyboardInput implements InputSource {
     const k = this.keys;
     out.left = k.left.isDown || k.a.isDown;
     out.right = k.right.isDown || k.d.isDown;
-    out.fire = k.space.isDown || k.z.isDown || k.x.isDown || k.j.isDown || k.up.isDown || k.w.isDown;
+    out.fire = k.space.isDown || k.z.isDown || k.x.isDown || k.j.isDown;
+    out.up = k.up.isDown || k.w.isDown;
+    out.down = k.down.isDown || k.s.isDown;
   }
 
   pressed(a: Action): boolean {
