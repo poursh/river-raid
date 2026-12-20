@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "soak": "node scripts/soak.mjs",
     "sweep": "vitest run tests/generator.test.ts --reporter=verbose",
     "typecheck": "tsc --noEmit"
   },
