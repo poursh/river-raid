@@ -35,6 +35,7 @@ export class GameScene extends Phaser.Scene {
   private inputSrc!: InputSource;
   private inputState: InputState = { left: false, right: false, fire: false };
   private botMode = false;
+  private godMode = false;
   private fixedSeed: number | null = null;
 
   private ui: UiState = 'title';
@@ -115,6 +116,7 @@ export class GameScene extends Phaser.Scene {
     if (sq !== null && /^\d+$/.test(sq)) this.fixedSeed = Number(sq) >>> 0;
     this.botMode = q.get('bot') === '1';
     this.showFps = q.get('fps') === '1';
+    this.godMode = q.get('god') === '1';
 
     bootArt(this);
     this.sim = new GameSim(DEFAULT_SEED);
@@ -182,8 +184,8 @@ export class GameScene extends Phaser.Scene {
       this.floats.push({ label: new Label(this, 8, 1, PAL.yellow, D, 0x000814, parent), life: 0, x: 0, y: 0 });
     }
     this.lPaused.setText('PAUSED');
-    this.lTitle.setText('RIVER RAID');
-    this.lSub.setText('NEON STRIKE');
+    this.lTitle.setText('NEON STRIKE');
+    this.lSub.setText('RIVER PATROL');
     this.lOverTitle.setText('GAME OVER');
     this.lFuel.setText('FUEL');
   }
@@ -316,6 +318,7 @@ export class GameScene extends Phaser.Scene {
     const seed = this.fixedSeed ?? ((Math.random() * 0xffffffff) >>> 0);
     this.runSeed = seed;
     this.sim.reset(seed);
+    this.sim.invulnerable = this.godMode;
     this.ui = 'play';
     this.uiTime = 0;
     this.acc = 0;

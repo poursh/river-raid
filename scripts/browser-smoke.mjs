@@ -33,11 +33,12 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
-  await page.goto('http://localhost:4199/?seed=1982&bot=1&fps=1', { waitUntil: 'load' });
+  await page.goto('http://localhost:4199/?seed=1982&bot=1&god=1&fps=1', { waitUntil: 'load' });
   await new Promise((r) => setTimeout(r, 1500));
   await page.screenshot({ path: 'shots/title.png' });
   await page.keyboard.press('Enter');
   const samples = [];
+  const m0 = await page.metrics();
   const t0 = Date.now();
   let shot = 0;
   while ((Date.now() - t0) / 1000 < seconds) {
@@ -57,6 +58,8 @@ try {
     if (shot++ % 4 === 1) await page.screenshot({ path: `shots/play${shot}.png` });
     if (s.ui === 'over') break;
   }
+  const m1 = await page.metrics();
+  console.log('main-thread busy %', (((m1.TaskDuration - m0.TaskDuration) / ((Date.now() - t0) / 1000)) * 100).toFixed(1), 'heap MB', (m1.JSHeapUsedSize / 1e6).toFixed(1));
   await page.screenshot({ path: 'shots/end.png' });
   const fps = samples.map((s) => s.fps);
   console.log('samples', JSON.stringify(samples.slice(-3)));

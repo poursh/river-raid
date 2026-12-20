@@ -1,9 +1,11 @@
-// Autopilot used by `?autoplay=1` and by the headless soak test.
+// Autopilot used by `?bot=1` and by the headless soak test.
 //
 // It reads only public simulation state (no cheating) and returns the same
-// InputState a keyboard would. The steering core projects the river's safe
-// lateral corridor forward from the jet, then layers bridge alignment, depot
-// seeking, enemy avoidance and bullet dodging on top.
+// InputState a keyboard would. The planner works backwards: for a horizon of
+// rows ahead it marks which lateral positions are safe (water, open bridge
+// planks, clear of enemies and predicted shells), then propagates "has a
+// future" from the far rows to the jet, one lateral bin per layer. The jet
+// steers to the best bin that still has a future.
 
 import { TUNING } from '../config';
 import type { RowView } from '../river/generator';
@@ -11,418 +13,297 @@ import type { GameSim, InputState } from './sim';
 
 const ROW: RowView = { left: 0, right: 0, islL: -1, islR: -1 };
 
-const LOOKAHEAD = TUNING.bot.lookahead; // world px forward
-const TARGET_DEPTH = Math.min(LOOKAHEAD, TUNING.bot.step * 12); // 36 px: branch horizon
-const NEAR_DEPTH = TUNING.bot.step * 2; // 6 px: immediate steering horizon
-const REACH = 1.62; // lateral px per world px forward (conservative at top speed)
-const JET_MARGIN = TUNING.player.halfW + 2;
+const BIN = 2; // px per lateral bin
+const NB = 192; // 384 / 2
+const LAYER_ROWS = 2; // world rows per planner layer
+const LAYERS = 30; // 60 rows ahead
 const BRIDGE_HALF = TUNING.bridge.passHalfW + 1;
-const MAX_IV = 8;
+const MAX_IV = 4;
 
-const sLo = new Float32Array(MAX_IV);
-const sHi = new Float32Array(MAX_IV);
-const rLo = new Float32Array(MAX_IV);
-const rHi = new Float32Array(MAX_IV);
-const nLo = new Float32Array(MAX_IV);
-const nHi = new Float32Array(MAX_IV);
-const bLo = new Float32Array(MAX_IV);
-const bHi = new Float32Array(MAX_IV);
-const tLo = new Float32Array(MAX_IV);
-const tHi = new Float32Array(MAX_IV);
-const nearLo = new Float32Array(MAX_IV);
-const nearHi = new Float32Array(MAX_IV);
-let nearCount = 0;
+const safe = new Uint8Array((LAYERS + 1) * NB);
+const viable = new Uint8Array((LAYERS + 1) * NB);
+const scratch = new Uint8Array(NB);
+const ivLo = new Float32Array(MAX_IV);
+const ivHi = new Float32Array(MAX_IV);
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-/** Water (and bridge gap) intervals at world row y where x is safe for the jet. */
-function safeIntervals(sim: GameSim, y: number): number {
-  const wy = Math.floor(y);
+/** Fill `ivLo/ivHi` with the x intervals safe for the jet centre at world row `wy`. */
+function intervalsAt(sim: GameSim, wy: number, margin: number): number {
   if (!sim.gen.rowAt(wy, ROW)) return 0;
-  let count = 0;
+  let n = 0;
   const push = (lo: number, hi: number): void => {
-    if (lo <= hi && count < MAX_IV) {
-      sLo[count] = lo;
-      sHi[count] = hi;
-      count++;
+    if (lo <= hi && n < MAX_IV) {
+      ivLo[n] = lo;
+      ivHi[n] = hi;
+      n++;
     }
   };
-  if (ROW.islL < 0) {
-    push(ROW.left + JET_MARGIN, ROW.right - JET_MARGIN);
-  } else {
-    push(ROW.left + JET_MARGIN, ROW.islL - 1 - JET_MARGIN);
-    push(ROW.islR + 1 + JET_MARGIN, ROW.right - JET_MARGIN);
+  if (ROW.islL < 0) push(ROW.left + margin, ROW.right - margin);
+  else {
+    push(ROW.left + margin, ROW.islL - 1 - margin);
+    push(ROW.islR + 1 + margin, ROW.right - margin);
   }
-  if (count === 0) return 0;
-
-  // A bridge in this band only lets the jet through destroyed planks.
-  for (const br of sim.bridges) {
-    if (!br.active) continue;
-    if (wy < br.y || wy >= br.y + br.h) continue;
-    let dead = 0;
-    for (let i = 0; i < br.segCount; i++) {
-      if (!br.segAlive[i]) {
-        bLo[dead] = br.segStart[i] + BRIDGE_HALF;
-        bHi[dead] = br.segEnd[i] - BRIDGE_HALF;
-        dead++;
-      }
-    }
-    if (dead === 0) return 0;
-    let out = 0;
-    for (let i = 0; i < count; i++) {
-      for (let j = 0; j < dead; j++) {
-        const lo = Math.max(sLo[i], bLo[j]);
-        const hi = Math.min(sHi[i], bHi[j]);
-        if (lo <= hi && out < MAX_IV) {
-          nLo[out] = lo;
-          nHi[out] = hi;
-          out++;
-        }
-      }
-    }
-    for (let i = 0; i < out; i++) {
-      sLo[i] = nLo[i];
-      sHi[i] = nHi[i];
-    }
-    count = out;
-    if (count === 0) return 0;
-  }
-  return count;
+  return n;
 }
 
-/** True if x is safe at every sampled row from y0 to y1. */
-function clearPath(sim: GameSim, x: number, y0: number, y1: number): boolean {
-  for (let y = Math.floor(y0); y <= y1; y += 2) {
-    const n = safeIntervals(sim, y);
-    let ok = false;
-    for (let i = 0; i < n; i++) {
-      if (x >= sLo[i] && x <= sHi[i]) {
-        ok = true;
-        break;
+function fillRow(sim: GameSim, wy: number, margin: number, out: Uint8Array, base: number): void {
+  for (let b = 0; b < NB; b++) out[base + b] = 0;
+  const n = intervalsAt(sim, wy, margin);
+  for (let i = 0; i < n; i++) {
+    const b0 = Math.ceil((ivLo[i] - BIN / 2) / BIN);
+    const b1 = Math.floor((ivHi[i] - BIN / 2) / BIN);
+    for (let b = Math.max(0, b0); b <= Math.min(NB - 1, b1); b++) out[base + b] = 1;
+  }
+}
+
+function blockRect(layerLo: number, layerHi: number, xLo: number, xHi: number): void {
+  const b0 = Math.max(0, Math.floor(xLo / BIN));
+  const b1 = Math.min(NB - 1, Math.floor(xHi / BIN));
+  for (let l = Math.max(0, layerLo); l <= Math.min(LAYERS, layerHi); l++) {
+    for (let b = b0; b <= b1; b++) safe[l * NB + b] = 0;
+  }
+}
+
+const MAX_WIN = 8;
+const winLo = new Float32Array(4 * MAX_WIN);
+const winHi = new Float32Array(4 * MAX_WIN);
+const winN = new Int32Array(4);
+
+/** Fill the open lanes (x windows the jet centre may use) of bridge `bi`. */
+function bridgeWindows(sim: GameSim, bi: number, px: number, margin: number): void {
+  const br = sim.bridges[bi];
+  winN[bi] = 0;
+  if (!br.active) return;
+  const n = intervalsAt(sim, Math.floor(br.y + br.h / 2), margin);
+  const wl = new Float32Array(MAX_IV);
+  const wh = new Float32Array(MAX_IV);
+  for (let k = 0; k < n; k++) {
+    wl[k] = ivLo[k];
+    wh[k] = ivHi[k];
+  }
+  const collect = (pick: number): number => {
+    let count = 0;
+    let i = 0;
+    while (i < br.segCount) {
+      if (br.segAlive[i] && i !== pick) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j + 1 < br.segCount && (!br.segAlive[j + 1] || j + 1 === pick)) j++;
+      const lo = br.segStart[i] + BRIDGE_HALF;
+      const hi = br.segEnd[j] - BRIDGE_HALF;
+      for (let k = 0; k < n; k++) {
+        const a = Math.max(lo, wl[k]);
+        const b = Math.min(hi, wh[k]);
+        if (b - a >= BIN && count < MAX_WIN) {
+          winLo[bi * MAX_WIN + count] = a;
+          winHi[bi * MAX_WIN + count] = b;
+          count++;
+        }
+      }
+      i = j + 1;
+    }
+    return count;
+  };
+  let count = collect(-1);
+  if (count === 0) {
+    // Nothing usable open yet: commit to the live plank nearest the jet and shoot it open.
+    let best = -1;
+    let bd = Infinity;
+    for (let i = 0; i < br.segCount; i++) {
+      if (!br.segAlive[i]) continue;
+      const c = (br.segStart[i] + br.segEnd[i]) / 2;
+      const d = Math.abs(c - px);
+      if (d >= bd) continue;
+      const saved = winN[bi];
+      winN[bi] = 0;
+      const test = collect(i);
+      winN[bi] = saved;
+      if (test > 0) {
+        bd = d;
+        best = i;
       }
     }
-    if (!ok) return false;
+    count = best >= 0 ? collect(best) : 0;
+  }
+  winN[bi] = count;
+}
+
+function plan(sim: GameSim, py: number, margin: number, enemies: boolean): void {
+  const startY = Math.floor(py);
+  for (let bi = 0; bi < sim.bridges.length && bi < 4; bi++) bridgeWindows(sim, bi, sim.playerX, margin);
+  for (let l = 0; l <= LAYERS; l++) {
+    const base = l * NB;
+    // A layer is safe only if both of its rows are.
+    fillRow(sim, startY + l * LAYER_ROWS, margin, safe, base);
+    fillRow(sim, startY + l * LAYER_ROWS + 1, margin, scratch, 0);
+    for (let b = 0; b < NB; b++) if (!scratch[b]) safe[base + b] = 0;
+
+    // Bridges: only broken lanes are passable.
+    for (let bi = 0; bi < sim.bridges.length && bi < 4; bi++) {
+      const br = sim.bridges[bi];
+      const wy = startY + l * LAYER_ROWS;
+      if (!br.active || wy + 1 < br.y || wy >= br.y + br.h) continue;
+      for (let b = 0; b < NB; b++) {
+        if (!safe[base + b]) continue;
+        const x = b * BIN + BIN / 2;
+        let open = false;
+        for (let k = 0; k < winN[bi]; k++) {
+          if (x >= winLo[bi * MAX_WIN + k] && x <= winHi[bi * MAX_WIN + k]) {
+            open = true;
+            break;
+          }
+        }
+        if (!open) safe[base + b] = 0;
+      }
+    }
+  }
+
+  const P = TUNING.player;
+  // Enemies (tanks sit on land and never leave it).
+  for (const e of sim.enemies) {
+    if (!enemies || !e.active || e.kind === 'tank') continue;
+    const dy = e.y - py;
+    if (dy < -14 || dy > LAYERS * LAYER_ROWS + 10) continue;
+    let pad = e.halfW + P.halfW + 6;
+    let spread = 0;
+    if (e.kind === 'helicopter') spread = e.amp + 3;
+    if (e.kind === 'jet') {
+      pad += 10;
+      spread = 14;
+    }
+    if (e.kind === 'jet') {
+      // It descends toward the jet: it meets us part way.
+      const closing = sim.speed + e.descendSpeed;
+      const meet = dy / closing; // seconds until level
+      const ly = (sim.speed * meet) / LAYER_ROWS; // layers the jet will have flown
+      blockRect(Math.floor(ly - 3), Math.ceil(ly + 3), e.x - pad - spread, e.x + pad + spread);
+    } else {
+      const lo = (dy - e.halfH - P.halfH - 3) / LAYER_ROWS;
+      const hi = (dy + e.halfH + P.halfH + 3) / LAYER_ROWS;
+      const cx = e.kind === 'helicopter' ? e.baseX : e.x;
+      blockRect(Math.floor(lo), Math.ceil(hi), cx - pad - spread, cx + pad + spread);
+    }
+  }
+  // Enemy shells: where each will be when the jet reaches its row.
+  for (const b of sim.enemyBullets) {
+    if (!enemies || !b.active) continue;
+    const dy = b.y - py;
+    if (dy < -4 || dy > LAYERS * LAYER_ROWS) continue;
+    const rel = sim.speed - b.vy;
+    if (rel <= 4) continue;
+    const t = dy / rel;
+    const xAt = b.x + b.vx * t;
+    const layer = (sim.speed * t) / LAYER_ROWS;
+    blockRect(Math.floor(layer - 2), Math.ceil(layer + 2), xAt - P.halfW - 6, xAt + P.halfW + 6);
+  }
+
+  // Backward propagation: bin b at layer l is viable if safe and a neighbour is viable at l+1.
+  const top = LAYERS * NB;
+  for (let b = 0; b < NB; b++) viable[top + b] = safe[top + b];
+  for (let l = LAYERS - 1; l >= 0; l--) {
+    const base = l * NB;
+    const nxt = (l + 1) * NB;
+    for (let b = 0; b < NB; b++) {
+      if (!safe[base + b]) {
+        viable[base + b] = 0;
+        continue;
+      }
+      viable[base + b] = viable[nxt + b] | (b > 0 ? viable[nxt + b - 1] : 0) | (b < NB - 1 ? viable[nxt + b + 1] : 0);
+    }
+  }
+}
+
+/** True if the jet body at x is over water on every row it occupies (with a hair of margin). */
+function bodyClear(sim: GameSim, x: number, py: number): boolean {
+  const hw = TUNING.player.halfW + 0.7;
+  const hh = TUNING.player.halfH + 1;
+  for (let wy = Math.floor(py - hh); wy <= Math.floor(py + hh); wy++) {
+    if (!sim.gen.rowAt(wy, ROW)) continue;
+    if (x - hw < ROW.left || x + hw > ROW.right) return false;
+    if (ROW.islL >= 0 && x + hw > ROW.islL - 1 && x - hw < ROW.islR + 1) return false;
   }
   return true;
 }
 
-/**
- * Project the safe corridor forward from the jet. Fills the `nearLo/nearHi`
- * reachable set for the immediate steering horizon and returns a desired x
- * at the branch-choice horizon.
- */
-function corridorTarget(sim: GameSim, px: number, py: number): number {
-  nearCount = 0;
-  const startY = Math.floor(py + TUNING.player.halfH);
-  const startCount = safeIntervals(sim, startY);
-  if (startCount === 0) return px;
-
-  // Start the reachable set at the jet's current x.
-  let curCount = 0;
-  for (let i = 0; i < startCount; i++) {
-    if (px >= sLo[i] && px <= sHi[i]) {
-      rLo[curCount] = px;
-      rHi[curCount] = px;
-      curCount++;
-    }
-  }
-  if (curCount === 0) return px;
-
-  let snapCount = 0;
-  for (let d = 1; d <= LOOKAHEAD; d++) {
-    const sc = safeIntervals(sim, startY + d);
-    if (sc === 0) break;
-    // Grow reachable intervals by REACH, then intersect with the safe rows.
-    let out = 0;
-    for (let i = 0; i < curCount; i++) {
-      const lo = rLo[i] - REACH;
-      const hi = rHi[i] + REACH;
-      for (let j = 0; j < sc; j++) {
-        const a = Math.max(lo, sLo[j]);
-        const b = Math.min(hi, sHi[j]);
-        if (a <= b && out < MAX_IV) {
-          nLo[out] = a;
-          nHi[out] = b;
-          out++;
-        }
-      }
-    }
-    if (out === 0) break;
-    // Insertion sort by lo, then merge overlapping intervals.
-    for (let i = 1; i < out; i++) {
-      const l = nLo[i];
-      const h = nHi[i];
-      let j = i - 1;
-      while (j >= 0 && nLo[j] > l) {
-        nLo[j + 1] = nLo[j];
-        nHi[j + 1] = nHi[j];
-        j--;
-      }
-      nLo[j + 1] = l;
-      nHi[j + 1] = h;
-    }
-    let merged = 0;
-    for (let i = 0; i < out; i++) {
-      if (merged > 0 && nLo[i] <= nHi[merged - 1] + 1e-3) {
-        if (nHi[i] > nHi[merged - 1]) nHi[merged - 1] = nHi[i];
-      } else {
-        nLo[merged] = nLo[i];
-        nHi[merged] = nHi[i];
-        merged++;
-      }
-    }
-    for (let i = 0; i < merged; i++) {
-      rLo[i] = nLo[i];
-      rHi[i] = nHi[i];
-    }
-    curCount = merged;
-    if (d === NEAR_DEPTH) {
-      nearCount = merged;
-      for (let i = 0; i < merged; i++) {
-        nearLo[i] = nLo[i];
-        nearHi[i] = nHi[i];
-      }
-    }
-    if (d === TARGET_DEPTH) {
-      snapCount = merged;
-      for (let i = 0; i < merged; i++) {
-        tLo[i] = nLo[i];
-        tHi[i] = nHi[i];
-      }
-    }
-  }
-
-  if (nearCount === 0) {
-    // Corridor shorter than the near horizon: steer using the last reachable set.
-    nearCount = curCount;
-    for (let i = 0; i < curCount; i++) {
-      nearLo[i] = rLo[i];
-      nearHi[i] = rHi[i];
-    }
-  }
-
-  // Choose the feasible interval nearest the jet at the branch horizon.
-  const useLo = snapCount > 0 ? tLo : rLo;
-  const useHi = snapCount > 0 ? tHi : rHi;
-  const useCount = snapCount > 0 ? snapCount : curCount;
-  let best = 0;
-  let bestScore = Infinity;
-  for (let i = 0; i < useCount; i++) {
-    const c = Math.max(useLo[i], Math.min(px, useHi[i]));
-    const score = Math.abs(c - px) - (useHi[i] - useLo[i]) * 0.12;
-    if (score < bestScore) {
-      bestScore = score;
-      best = i;
-    }
-  }
-  const lo = useLo[best];
-  const hi = useHi[best];
-  if (hi - lo <= 10) return (lo + hi) / 2;
-  // Anticipate turns gently; never jump more than 12 px from the current line.
-  const mid = (lo + hi) / 2;
-  return clamp(clamp(mid, px - 12, px + 12), lo + 4, hi - 4);
-}
-
 /** One bot decision for the current simulation state. */
 export function botInput(sim: GameSim): InputState {
-  const idle: InputState = { left: false, right: false, fire: false };
-  if (sim.mode !== 'playing') return idle;
-
+  if (sim.mode !== 'playing') return { left: false, right: false, fire: false };
   const px = sim.playerX;
   const py = sim.playerY;
+  const bp = Math.max(0, Math.min(NB - 1, Math.floor(px / BIN)));
+  const probe = 3;
 
-  // Long-range steering intent (also fills the near reachable set).
-  let target = corridorTarget(sim, px, py);
-
-  // Immediate corridor: near reachable interval nearest the jet intersected
-  // with the current-row channel, so steering never overshoots a bank.
-  let lo = px;
-  let hi = px;
-  let haveNear = false;
-  if (nearCount > 0) {
-    const ni = Math.max(nearLo[0], Math.min(px, nearHi[0])) - px;
-    let pick = 0;
-    let bestD = Math.abs(ni);
-    for (let i = 1; i < nearCount; i++) {
-      const d = Math.abs(Math.max(nearLo[i], Math.min(px, nearHi[i])) - px);
-      if (d < bestD) {
-        bestD = d;
-        pick = i;
-      }
-    }
-    lo = nearLo[pick];
-    hi = nearHi[pick];
-    haveNear = true;
+  // Prefer comfortable clearance; fall back to tighter plans, then to terrain only.
+  const tries: Array<[number, boolean]> = [
+    [9, true],
+    [6, true],
+    [6, false],
+  ];
+  for (const [m, en] of tries) {
+    plan(sim, py, m, en);
+    let any = false;
+    for (let b = Math.max(0, bp - 3); b <= Math.min(NB - 1, bp + 3); b++) if (viable[probe * NB + b]) any = true;
+    if (any) break;
   }
-  // Tighten with the channel containing the jet at the current rows.
-  let tightLo = -Infinity;
-  let tightHi = Infinity;
-  for (const dy of [-5, -3, -1, 0, 1, 3]) {
-    const n = safeIntervals(sim, py + dy);
-    for (let i = 0; i < n; i++) {
-      if (px >= sLo[i] - 0.01 && px <= sHi[i] + 0.01) {
-        if (sLo[i] > tightLo) tightLo = sLo[i];
-        if (sHi[i] < tightHi) tightHi = sHi[i];
+
+  // Desired x: refuel when low, otherwise stay put.
+  let want = px;
+  if (sim.fuel < 70) {
+    for (const d of sim.depots) {
+      if (!d.active) continue;
+      const dy = d.y - py;
+      if (dy < 6 || dy > 150) continue;
+      const bd = Math.max(0, Math.min(NB - 1, Math.floor(d.x / BIN)));
+      const layer = Math.min(LAYERS, Math.floor(dy / LAYER_ROWS));
+      if (viable[layer * NB + bd]) {
+        want = d.x;
         break;
       }
     }
   }
-  if (tightLo <= tightHi) {
-    if (tightLo > lo) lo = tightLo;
-    if (tightHi < hi) hi = tightHi;
-  }
-  if (!haveNear) {
-    lo = tightLo <= tightHi ? tightLo : TUNING.player.minX;
-    hi = tightLo <= tightHi ? tightHi : TUNING.player.maxX;
-  }
-  if (lo > hi) {
-    const m = (lo + hi) / 2;
-    lo = m;
-    hi = m;
-  }
 
-  // Escape: if the current x is about to leave the water (island tip or a
-  // sharp bend), commit to the nearest usable channel immediately.
-  let escape: number | null = null;
-  for (let dy = -3; dy <= 18; dy += 2) {
-    const n = safeIntervals(sim, py + dy);
-    let found = false;
-    for (let i = 0; i < n; i++) {
-      if (px >= sLo[i] - 1 && px <= sHi[i] + 1) {
-        found = true;
-        break;
-      }
+  let best = -1;
+  let bestScore = Infinity;
+  for (let b = Math.max(0, bp - 3); b <= Math.min(NB - 1, bp + 3); b++) {
+    if (!viable[probe * NB + b]) continue;
+    // Prefer bins with viable neighbours (clearance) and closeness to `want`.
+    let slack = 0;
+    for (let k = 1; k <= 5 && b - k >= 0 && viable[probe * NB + b - k]; k++) slack++;
+    for (let k = 1; k <= 5 && b + k < NB && viable[probe * NB + b + k]; k++) slack++;
+    const x = b * BIN + BIN / 2;
+    const score = Math.abs(x - want) * 0.6 + Math.abs(b - bp) * 0.8 - Math.min(slack, 6) * 1.2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = b;
     }
-    if (found) continue;
-    let bestDist = Infinity;
-    let bestX = px;
-    for (let i = 0; i < n; i++) {
-      if (sHi[i] - sLo[i] < 6) continue;
-      let c: number;
-      if (px < sLo[i]) c = sLo[i] + 5;
-      else if (px > sHi[i]) c = sHi[i] - 5;
-      else c = clamp(px, sLo[i] + 3, sHi[i] - 3);
-      const dist = Math.abs(c - px);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestX = c;
-      }
-    }
-    escape = bestX;
-    break;
   }
-
-  if (escape !== null) {
-    target = escape;
-  } else {
-    // Stay inside the immediate reachable corridor.
-    target = clamp(target, lo, hi);
-    // Nudge toward the middle of a wide corridor to stay clear of both edges.
-    if (hi - lo > 16) {
-      const mid = (lo + hi) / 2;
-      target = clamp(target + (mid - target) * 0.1, lo, hi);
-    }
-
-    // --- Depot seeking when fuel is getting low (skipped under threat below).
-    let depotTarget: number | null = null;
-    if (sim.fuel < 62) {
-      for (const d of sim.depots) {
-        if (!d.active) continue;
-        const dy = d.y - py;
-        if (dy < 8 || dy > 170) continue;
-        const dx = d.x - px;
-        if (Math.abs(dx) > 1.5 * dy + 12) continue;
-        let ok = true;
-        for (let y = Math.floor(py) + 4; y <= d.y + TUNING.depot.halfH; y += 3) {
-          const t = clamp((y - py) / dy, 0, 1);
-          const x = px + dx * t;
-          const n = safeIntervals(sim, y);
-          let inside = false;
-          for (let i = 0; i < n; i++) {
-            if (x >= sLo[i] && x <= sHi[i]) {
-              inside = true;
-              break;
-            }
-          }
-          if (!inside) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) {
-          depotTarget = d.x;
-          break;
+  if (best < 0) {
+    // Nothing viable nearby: run for the closest viable bin at a near layer.
+    let bd = Infinity;
+    for (let l = 1; l <= 8 && best < 0; l++) {
+      for (let b = 0; b < NB; b++) {
+        if (!viable[l * NB + b]) continue;
+        const d = Math.abs(b - bp);
+        if (d < bd) {
+          bd = d;
+          best = b;
         }
       }
     }
-
-    // --- Threat avoidance: push the aim point away from imminent danger.
-    let offset = 0;
-    for (const e of sim.enemies) {
-      if (!e.active || e.kind === 'tank') continue; // tanks sit outside the water
-      const dy = e.y - py;
-      const reachY = e.kind === 'jet' ? 96 : 56;
-      if (dy < -12 || dy > reachY) continue;
-      let ex = e.x;
-      if (e.kind === 'jet') ex += (px - e.x) * 0.18; // it tracks the jet
-      const gap = e.halfW + TUNING.player.halfW + 12;
-      const dx = px - ex;
-      if (Math.abs(dx) < gap) {
-        const side = dx !== 0 ? Math.sign(dx) : 1;
-        const mag = Math.min(44, Math.max(14, gap - Math.abs(dx) + 6));
-        offset += side * mag;
-      }
-    }
-    for (const b of sim.enemyBullets) {
-      if (!b.active) continue;
-      const dy = b.y - py;
-      if (dy < -6 || dy > 130) continue;
-      const rel = sim.speed - b.vy;
-      if (rel <= 5) continue;
-      const t = dy / rel;
-      const xAt = b.x + b.vx * t;
-      const miss = xAt - px;
-      if (Math.abs(miss) < 22) {
-        const side = miss > 0 ? -1 : 1;
-        const mag = Math.max(12, 27 - Math.abs(miss));
-        offset += side * mag;
-      }
-    }
-
-    if (Math.abs(offset) > 0.5) {
-      const capped = clamp(offset, -40, 40);
-      // Try the full dodge, then progressively gentler ones; only accept a
-      // position that stays over water for the near future.
-      for (const scale of [1, 0.66, 0.33]) {
-        const cand = clamp(px + capped * scale, lo, hi);
-        if (clearPath(sim, cand, py - 5, py + 24)) {
-          target = cand;
-          break;
-        }
-      }
-    } else if (depotTarget !== null && clearPath(sim, depotTarget, py - 5, py + 24)) {
-      target = clamp(depotTarget, lo, hi);
-    }
   }
 
-  target = clamp(target, TUNING.player.minX, TUNING.player.maxX);
-
-  // Bang-bang lateral control with an overshoot guard: never step past the
-  // corridor edge or past the target.
-  const stepPx = TUNING.player.speed / 60;
-  const dx = target - px;
   let dir = 0;
-  if (dx > stepPx * 0.55) dir = 1;
-  else if (dx < -stepPx * 0.55) dir = -1;
-  if (escape === null) {
-    if (dir > 0 && px + stepPx > hi) dir = 0;
-    if (dir < 0 && px - stepPx < lo) dir = 0;
+  if (best >= 0) {
+    const dx = best * BIN + BIN / 2 - px;
+    const stepPx = TUNING.player.speed / 60;
+    if (dx > stepPx * 0.5) dir = 1;
+    else if (dx < -stepPx * 0.5) dir = -1;
   }
-  return {
-    left: dir < 0,
-    right: dir > 0,
-    fire: true,
-  };
+  // Never step sideways into terrain beside or just behind the jet.
+  if (dir !== 0) {
+    const stepPx = TUNING.player.speed / 60;
+    if (!bodyClear(sim, px + dir * stepPx, py)) dir = 0;
+  }
+  return { left: dir < 0, right: dir > 0, fire: true };
 }

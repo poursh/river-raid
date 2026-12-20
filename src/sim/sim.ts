@@ -120,6 +120,8 @@ export class GameSim {
   dyingTimer = 0;
   deathCause: DeathCause | null = null;
   refueling = false;
+  /** Dev/perf flag: ignore every death so long runs can be profiled. */
+  invulnerable = false;
   events: SimEvent[] = [];
   readonly killCounts = { tank: 0, helicopter: 0, ship: 0, jet: 0, bridge: 0 };
 
@@ -687,7 +689,7 @@ export class GameSim {
   }
 
   private die(cause: DeathCause): void {
-    if (this.mode !== 'playing') return;
+    if (this.mode !== 'playing' || this.invulnerable) return;
     this.mode = 'dying';
     this.dyingTimer = 1.15;
     this.deathCause = cause;
