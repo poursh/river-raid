@@ -1,4 +1,4 @@
-// Synthesized WebAudio SFX. No samples, no music. All voices are short and
+// Synthesized WebAudio SFX. No samples (music lives in music.ts). All voices are short and
 // self-disposing; a voice cap stops a burst of events from piling up nodes.
 
 import { FX } from './config';
@@ -9,6 +9,11 @@ export class Sfx {
   private noise: AudioBuffer | null = null;
   private voices = 0;
   muted = false;
+
+  /** The shared AudioContext once unlock() ran in a user gesture, else null. */
+  get context(): AudioContext | null {
+    return this.ctx;
+  }
 
   /** Must be called from a user gesture (key press) at least once. */
   unlock(): void {

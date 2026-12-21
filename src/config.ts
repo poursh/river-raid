@@ -223,5 +223,8 @@ export const FX = {
   audio: {
     master: 0.5,
     maxVoices: 24,
+    music: 0.6,
+    musicMaxVoices: 16,
+    musicLookahead: 0.15,
   },
 } as const;
