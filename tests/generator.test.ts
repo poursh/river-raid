@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHUNK_H, TUNING } from '../src/config';
+import { BIOMES, CHUNK_H, TUNING, biomeIndexForSection } from '../src/config';
 import { RiverGenerator } from '../src/river/generator';
 import { analyzeRiver, validateChunkRows, type Interval } from '../src/river/validator';
 
@@ -151,6 +151,89 @@ describe('seeded river generator', () => {
           expect(c.section).toBeGreaterThanOrEqual(1);
         }
       }
+    }
+  });
+});
+
+describe('biomes', () => {
+  const sectionOf = (bi: number) => bi * BIOMES.sectionsPerBiome;
+
+  it('cycles biomes by bridge section and tags every chunk', () => {
+    const gen = buildRiver(1982, 220);
+    const seen = new Set<number>();
+    for (const c of gen.chunks.values()) {
+      expect(c.biome).toBe(biomeIndexForSection(c.section));
+      seen.add(c.biome);
+    }
+    expect(seen.size).toBe(BIOMES.list.length);
+    expect(BIOMES.list.length).toBeGreaterThanOrEqual(4); // jungle + 3 new
+    expect(biomeIndexForSection(sectionOf(BIOMES.list.length))).toBe(0);
+  });
+
+  it('bridge chunks end a biome: the biome only changes right after a bridge', () => {
+    const gen = buildRiver(4242, 220);
+    for (let n = 1; n < 220; n++) {
+      const a = gen.chunks.get(n - 1)!;
+      const b = gen.chunks.get(n)!;
+      if (a.biome !== b.biome) expect(a.isBridge).toBe(true);
+    }
+  });
+
+  // Force a generator into a fixed biome by starting it deep in the cycle is not possible, so
+  // sweep 100 seeds over a long river and attribute chunks to their biome.
+  it('every biome is passable across the 100-seed sweep', () => {
+    const chunksPer = new Array(BIOMES.list.length).fill(0);
+    const hazards = BIOMES.list.map(() => ({ islands: 0, tanks: 0, helis: 0, ships: 0, jets: 0, maxHalfSeen: 0 }));
+    const violations: string[] = [];
+    for (let i = 0; i < 100; i++) {
+      const seed = i < 50 ? 2000 + i * 11 : (0x7f4a7c15 * (i + 1)) >>> 0;
+      const gen = buildRiver(seed, 220);
+      const river = analyzeRiver(gen, 220);
+      for (const v of river.violations) violations.push(`seed ${seed} chunk ${v.chunk}: ${v.reason}`);
+      expect(gen.stats.fallbacks, `seed ${seed}`).toBe(0);
+      for (let n = 0; n < 220; n++) {
+        const c = gen.chunks.get(n)!;
+        chunksPer[c.biome]++;
+        const h = hazards[c.biome];
+        if (c.island) h.islands++;
+        for (const o of c.objects) {
+          if (o.kind === 'tank') h.tanks++;
+          else if (o.kind === 'helicopter') h.helis++;
+          else if (o.kind === 'ship') h.ships++;
+          else if (o.kind === 'jet') h.jets++;
+        }
+        if (!c.isBridge) {
+          for (let r = 0; r < CHUNK_H; r++) {
+            const half = (c.rows.right[r] - c.rows.left[r] + 1) / 2;
+            if (half > h.maxHalfSeen) h.maxHalfSeen = half;
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+    for (let b = 0; b < BIOMES.list.length; b++) {
+      expect(chunksPer[b], BIOMES.list[b].id).toBeGreaterThan(1000);
+      expect(hazards[b].maxHalfSeen, BIOMES.list[b].id).toBeLessThanOrEqual(Math.max(BIOMES.list[b].maxHalf, TUNING.river.bridge.maxHalf) + 1);
+    }
+    // Hazard differences are real: glacier has more islands, volcano more tanks, marsh more ships.
+    const rate = (b: number, k: 'islands' | 'tanks' | 'ships') => hazards[b][k] / chunksPer[b];
+    const idx = (id: string) => BIOMES.list.findIndex((x) => x.id === id);
+    expect(rate(idx('glacier'), 'islands')).toBeGreaterThan(rate(idx('jungle'), 'islands') * 1.3);
+    expect(rate(idx('volcano'), 'tanks')).toBeGreaterThan(rate(idx('jungle'), 'tanks') * 1.2);
+    expect(rate(idx('marsh'), 'ships')).toBeGreaterThan(rate(idx('jungle'), 'ships') * 1.5);
+    // Volcano river is tighter than the others.
+    expect(hazards[idx('volcano')].maxHalfSeen).toBeLessThanOrEqual(hazards[idx('jungle')].maxHalfSeen);
+  });
+
+  it('palettes differ per biome and satisfy basic sanity', () => {
+    const waters = new Set(BIOMES.list.map((b) => b.water));
+    const lands = new Set(BIOMES.list.map((b) => b.land[0].join(',')));
+    expect(waters.size).toBe(BIOMES.list.length);
+    expect(lands.size).toBe(BIOMES.list.length);
+    for (const b of BIOMES.list) {
+      expect(b.maxHalf).toBeGreaterThanOrEqual(TUNING.river.bridge.minHalf);
+      expect(b.name.length).toBeLessThanOrEqual(12);
+      expect(b.name).toMatch(/^[A-Z0-9 ]+$/);
     }
   });
 });

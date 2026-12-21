@@ -193,6 +193,84 @@ export const TUNING = {
   },
 } as const;
 
+type RGB = readonly [number, number, number];
+
+export interface BiomeDef {
+  id: string;
+  name: string; // HUD banner text (font has A-Z, 0-9 only)
+  // generator: hazard differences per biome
+  maxHalf: number; // river half width cap (narrower = tighter flying)
+  islandChance: number; // islands / ice floes per chunk
+  islandMaxHalf: number;
+  tankMult: number; // spawn chance multipliers per enemy kind
+  heliMult: number;
+  shipMult: number;
+  jetMult: number;
+  // palette (r, g, b)
+  water: string;
+  waterHi: string;
+  waterHi2: string;
+  foam: RGB;
+  rim: RGB;
+  shore: RGB;
+  land: readonly [RGB, RGB, RGB];
+  tree: RGB;
+  treeHi: RGB;
+  glow: RGB; // neon edge glow on the water
+}
+
+// Biomes follow the bridge sections: `sectionsPerBiome` bridges per biome, cycling.
+// Jungle is the original look and uses the original generator values, so
+// seeds produce the same river in section 0 as before.
+export const BIOMES = {
+  sectionsPerBiome: 2,
+  list: [
+    {
+      id: 'jungle', name: 'JUNGLE',
+      maxHalf: 96, islandChance: 0.42, islandMaxHalf: 14,
+      tankMult: 1, heliMult: 1, shipMult: 1, jetMult: 1,
+      water: '#08324a', waterHi: '#0f5a7a', waterHi2: '#1a7a9a',
+      foam: [0xd7, 0xfb, 0xff], rim: [0x2e, 0xc4, 0xd6], shore: [0x1f, 0x7a, 0x62],
+      land: [[0x14, 0x45, 0x2f], [0x1a, 0x5a, 0x3a], [0x23, 0x7a, 0x49]],
+      tree: [0x0d, 0x33, 0x22], treeHi: [0x2f, 0x9a, 0x58], glow: [0x35, 0xe0, 0xff],
+    },
+    {
+      // Ice floes: many wide islands to weave around.
+      id: 'glacier', name: 'GLACIER',
+      maxHalf: 96, islandChance: 0.75, islandMaxHalf: 20,
+      tankMult: 0.8, heliMult: 1, shipMult: 1.2, jetMult: 1,
+      water: '#0a3552', waterHi: '#1b6f96', waterHi2: '#4fb6d8',
+      foam: [0xf2, 0xff, 0xff], rim: [0x9a, 0xe6, 0xff], shore: [0x5a, 0x9a, 0xc8],
+      land: [[0x3a, 0x5f, 0x86], [0x58, 0x86, 0xb0], [0x9c, 0xc8, 0xe6]],
+      tree: [0x24, 0x44, 0x6a], treeHi: [0xd6, 0xf2, 0xff], glow: [0xb8, 0xf0, 0xff],
+    },
+    {
+      // Lava country: tighter river, more turrets and gunships.
+      id: 'volcano', name: 'VOLCANO',
+      maxHalf: 78, islandChance: 0.3, islandMaxHalf: 12,
+      tankMult: 1.5, heliMult: 1.35, shipMult: 0.6, jetMult: 1,
+      water: '#2a0a22', waterHi: '#5a1238', waterHi2: '#9a2a3a',
+      foam: [0xff, 0xe0, 0x9a], rim: [0xff, 0x8a, 0x3d], shore: [0x8a, 0x2a, 0x1a],
+      land: [[0x2a, 0x1a, 0x1e], [0x3a, 0x22, 0x24], [0x6a, 0x2a, 0x1c]],
+      tree: [0x14, 0x0c, 0x10], treeHi: [0xff, 0x6a, 0x2a], glow: [0xff, 0x6a, 0x3d],
+    },
+    {
+      // Toxic marsh: wide slow water full of patrol ships and jets.
+      id: 'marsh', name: 'TOXIC MARSH',
+      maxHalf: 96, islandChance: 0.55, islandMaxHalf: 12,
+      tankMult: 0.7, heliMult: 0.8, shipMult: 2, jetMult: 1.3,
+      water: '#10321e', waterHi: '#2a5a2a', waterHi2: '#6a9a2a',
+      foam: [0xe6, 0xff, 0x9a], rim: [0xb6, 0xe6, 0x35], shore: [0x5a, 0x7a, 0x1f],
+      land: [[0x2a, 0x2a, 0x3e], [0x38, 0x34, 0x52], [0x52, 0x40, 0x72]],
+      tree: [0x1a, 0x18, 0x2a], treeHi: [0xc8, 0x5d, 0xff], glow: [0xb6, 0xff, 0x35],
+    },
+  ] as readonly BiomeDef[],
+};
+
+export function biomeIndexForSection(section: number): number {
+  return Math.floor(section / BIOMES.sectionsPerBiome) % BIOMES.list.length;
+}
+
 // Presentation tuning (shake, particles, feel). Kept apart from the sim tuning
 // so the headless sim never reads it.
 export const FX = {

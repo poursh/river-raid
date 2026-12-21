@@ -2,7 +2,7 @@
 // pixel font from 5x7 bitmaps, terrain from the generator's row data.
 
 import Phaser from 'phaser';
-import { CHUNK_H, VIEW_W } from './config';
+import { BIOMES, CHUNK_H, VIEW_W } from './config';
 import type { Chunk } from './river/generator';
 import { hash32 } from './rng';
 
@@ -20,6 +20,10 @@ export const PAL = {
   dim: 0x7aa7c7,
   dark: 0x04121c,
 } as const;
+
+export function waterKey(biome: number): string {
+  return `water${biome}`;
+}
 
 // ---------------------------------------------------------------- font
 const GLYPHS: Record<string, string> = {
@@ -267,22 +271,25 @@ function buildSprites(scene: Phaser.Scene): void {
   g.fillRect(8, 28, 1, 3), g.fillRect(8, 28, 4, 1), g.fillRect(8, 29, 3, 1);
   scene.textures.addCanvas('depot', c);
 
-  // Water tile 32x32 with deterministic ripples.
-  const w = document.createElement('canvas');
-  w.width = 64;
-  w.height = 64;
-  const wg = w.getContext('2d')!;
-  wg.fillStyle = PAL.water;
-  wg.fillRect(0, 0, 64, 64);
-  for (let i = 0; i < 46; i++) {
-    const h = hash32(i, 77, 3);
-    const x = h & 63;
-    const y = (h >>> 6) & 63;
-    const len = 2 + ((h >>> 12) & 3);
-    wg.fillStyle = i % 5 === 0 ? '#1a7a9a' : PAL.waterHi;
-    for (let k = 0; k < len; k++) wg.fillRect((x + k) & 63, y, 1, 1);
+  // Water tiles 64x64 with deterministic ripples, one per biome.
+  for (let bi = 0; bi < BIOMES.list.length; bi++) {
+    const B = BIOMES.list[bi];
+    const w = document.createElement('canvas');
+    w.width = 64;
+    w.height = 64;
+    const wg = w.getContext('2d')!;
+    wg.fillStyle = B.water;
+    wg.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 46; i++) {
+      const h = hash32(i, 77, 3);
+      const x = h & 63;
+      const y = (h >>> 6) & 63;
+      const len = 2 + ((h >>> 12) & 3);
+      wg.fillStyle = i % 5 === 0 ? B.waterHi2 : B.waterHi;
+      for (let k = 0; k < len; k++) wg.fillRect((x + k) & 63, y, 1, 1);
+    }
+    scene.textures.addCanvas(waterKey(bi), w);
   }
-  scene.textures.addCanvas('water', w);
 
   // 1x1 white for tinted rect sprites.
   const p = document.createElement('canvas');
@@ -300,22 +307,9 @@ export function bootArt(scene: Phaser.Scene): void {
 }
 
 // ---------------------------------------------------------------- terrain
-const LAND_BASE = [0xff2f4514, 0xff3a5a1a, 0xff1f3a12]; // ABGR (little endian) of #14452f etc.
-
 function abgr(r: number, g: number, b: number, a = 255): number {
   return ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
 }
-
-const C_FOAM = abgr(0xd7, 0xfb, 0xff);
-const C_RIM = abgr(0x2e, 0xc4, 0xd6);
-const C_SHORE = abgr(0x1f, 0x7a, 0x62);
-const C_LAND0 = abgr(0x14, 0x45, 0x2f);
-const C_LAND1 = abgr(0x1a, 0x5a, 0x3a);
-const C_LAND2 = abgr(0x23, 0x7a, 0x49);
-const C_TREE = abgr(0x0d, 0x33, 0x22);
-const C_TREE_HI = abgr(0x2f, 0x9a, 0x58);
-const C_GLOW = abgr(0x35, 0xe0, 0xff, 70);
-void LAND_BASE;
 
 /** Rasterize one generator chunk into a transparent-water canvas (land only). */
 export function makeChunkCanvas(chunk: Chunk): HTMLCanvasElement {
@@ -329,6 +323,17 @@ export function makeChunkCanvas(chunk: Chunk): HTMLCanvasElement {
   const px = new Uint32Array(img.data.buffer);
   const land = new Uint8Array(W * H);
   const { left, right, islL, islR } = chunk.rows;
+  const B = BIOMES.list[chunk.biome];
+  const C_FOAM = abgr(...B.foam);
+  const C_RIM = abgr(...B.rim);
+  const C_SHORE = abgr(...B.shore);
+  const C_LAND0 = abgr(...B.land[0]);
+  const C_LAND1 = abgr(...B.land[1]);
+  const C_LAND2 = abgr(...B.land[2]);
+  const C_TREE = abgr(...B.tree);
+  const C_TREE_HI = abgr(...B.treeHi);
+  const C_GLOW = abgr(B.glow[0], B.glow[1], B.glow[2], 70);
+  const C_GLOW2 = abgr(B.glow[0], B.glow[1], B.glow[2], 32);
 
   for (let ty = 0; ty < H; ty++) {
     const r = H - 1 - ty;
@@ -354,7 +359,7 @@ export function makeChunkCanvas(chunk: Chunk): HTMLCanvasElement {
         const a2 = x > 1 && land[i - 2];
         const b2 = x < W - 2 && land[i + 2];
         if (a || b) px[i] = C_GLOW;
-        else if (a2 || b2) px[i] = abgr(0x35, 0xe0, 0xff, 32);
+        else if (a2 || b2) px[i] = C_GLOW2;
         continue;
       }
       // distance to water along the row, up to 4 px
