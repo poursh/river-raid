@@ -3,6 +3,7 @@
 
 import Phaser from 'phaser';
 import { Sfx } from './audio';
+import { Music } from './music';
 import { PAL, bootArt, makeChunkCanvas, waterKey } from './art';
 import { BIOMES, CHUNK_H, FX, TUNING, VIEW_H, VIEW_W, biomeIndexForSection } from './config';
 import { CRT_KEY, ensureCrtPipeline } from './crt';
@@ -10,7 +11,7 @@ import { KeyboardInput, type InputSource } from './input';
 import { Label } from './label';
 import { botInput } from './sim/bot';
 import { DEATH_TEXT, GameSim, type InputState } from './sim/sim';
-import { loadSettings, saveSettings, type Settings } from './settings';
+import { loadSettings, saveSettings, stepVolume, type Settings } from './settings';
 
 const STEP = 1 / 60;
 const MAX_STEPS_PER_FRAME = 5;
@@ -31,6 +32,7 @@ interface FloatText {
 export class GameScene extends Phaser.Scene {
   private sim!: GameSim;
   private sfx = new Sfx();
+  private music = new Music(this.sfx);
   private settings!: Settings;
   private inputSrc!: InputSource;
   private inputState: InputState = { left: false, right: false, fire: false, up: false, down: false };
@@ -259,6 +261,8 @@ export class GameScene extends Phaser.Scene {
       if (n === MAX_STEPS_PER_FRAME) this.acc = 0;
     }
     this.uiTime += dt;
+    this.music.setMode(this.ui === 'play' ? 'play' : this.ui === 'paused' ? 'paused' : this.ui === 'title' ? 'title' : 'off');
+    this.music.update(this.settings);
     this.decayFx(dt);
     this.render(dt);
   }
@@ -296,6 +300,19 @@ export class GameScene extends Phaser.Scene {
       this.sfx.setMuted(this.settings.mute);
       this.persist();
       this.toast(this.settings.mute ? 'SOUND OFF' : 'SOUND ON');
+    }
+    if (s.pressed('musicMute')) {
+      this.sfx.unlock();
+      this.settings.musicMute = !this.settings.musicMute;
+      this.persist();
+      this.toast(this.settings.musicMute ? 'MUSIC OFF' : 'MUSIC ON');
+    }
+    const vd = s.pressed('volUp') ? 1 : s.pressed('volDown') ? -1 : 0;
+    if (vd !== 0) {
+      this.sfx.unlock();
+      this.settings.musicVolume = stepVolume(this.settings.musicVolume, vd);
+      this.persist();
+      this.toast(`MUSIC VOLUME ${Math.round(this.settings.musicVolume * 100)}`);
     }
     if (s.pressed('crt')) {
       if (this.game.renderer.type !== Phaser.WEBGL) {

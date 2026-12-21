@@ -22,13 +22,17 @@ npm test           # generator sweep + sim tests
 | Space, Z, X, J, Up or W | Fire (hold) |
 | Enter / Space | Start, restart |
 | P / Esc | Pause |
-| M | Mute |
+| M | Mute sound effects |
+| N | Mute music (separate from M) |
+| [ / ] | Music volume down / up (10% steps) |
 | C | CRT post pass on/off (off = low-quality path, no post effect) |
 | F | Reduced flash (no white flashes or fuel blink, much lighter shake) |
 | Up / W | Throttle up: faster flight (hold to ease up, release to hold speed) |
 | Down / S | Throttle down: slower flight |
 
-Settings and the high score persist in `localStorage`.
+Music is a synthesized chiptune loop (Web Audio, no audio files): one calm track on the title screen, a faster one with drums while playing. It starts after the first key press, fades out on pause and resumes in place, and stops on game over. Tuning lives in `FX.audio` in `src/config.ts`, the song in `src/music.ts`.
+
+Settings (SFX mute, music mute, music volume, CRT, reduced flash) and the high score persist in `localStorage`.
 
 ## Rules
 
@@ -93,4 +97,4 @@ The autopilot (`src/sim/bot.ts`) is a smoke driver, not a good pilot: it dies wi
 
 ## Cut for the demo
 
-Music, gamepad, touch, multiple biomes, settings beyond mute/CRT/reduced-flash, online leaderboards, assist mode.
+Gamepad, touch, multiple biomes, settings beyond mute/CRT/reduced-flash, online leaderboards, assist mode.
