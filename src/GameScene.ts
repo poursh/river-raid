@@ -4,8 +4,8 @@
 import Phaser from 'phaser';
 import { Sfx } from './audio';
 import { Music } from './music';
-import { PAL, bootArt, makeChunkCanvas } from './art';
-import { CHUNK_H, FX, TUNING, VIEW_H, VIEW_W } from './config';
+import { PAL, bootArt, makeChunkCanvas, waterKey } from './art';
+import { BIOMES, CHUNK_H, FX, TUNING, VIEW_H, VIEW_W, biomeIndexForSection } from './config';
 import { CRT_KEY, ensureCrtPipeline } from './crt';
 import { KeyboardInput, type InputSource } from './input';
 import { Label } from './label';
@@ -51,6 +51,9 @@ export class GameScene extends Phaser.Scene {
   // layers
   private world!: Phaser.GameObjects.Container;
   private water!: Phaser.GameObjects.TileSprite;
+  private water2!: Phaser.GameObjects.TileSprite; // next biome's water, above the biome boundary
+  private waterBiome = 0;
+  private water2Biome = 0;
   private chunkImgs = new Map<number, Phaser.GameObjects.Image>();
   private depotImgs: Phaser.GameObjects.Image[] = [];
   private enemyImgs: Phaser.GameObjects.Image[] = [];
@@ -131,7 +134,8 @@ export class GameScene extends Phaser.Scene {
     this.sim = new GameSim(DEFAULT_SEED);
     this.inputSrc = new KeyboardInput(this);
 
-    this.water = this.add.tileSprite(0, 0, VIEW_W, VIEW_H, 'water').setOrigin(0, 0).setDepth(0);
+    this.water = this.add.tileSprite(0, 0, VIEW_W, VIEW_H, waterKey(0)).setOrigin(0, 0).setDepth(0);
+    this.water2 = this.add.tileSprite(0, 0, VIEW_W, VIEW_H, waterKey(0)).setOrigin(0, 0).setDepth(0).setVisible(false);
     this.world = this.add.container(0, 0).setDepth(1);
 
     // Depots / enemies pools live in the shaking world container.
@@ -418,7 +422,11 @@ export class GameScene extends Phaser.Scene {
           break;
         case 'section':
           this.sfx.section();
-          this.lBanner.setText(`SECTION ${e.section}`);
+          {
+            const bi = biomeIndexForSection(e.section - 1);
+            const changed = bi !== biomeIndexForSection(e.section - 2);
+            this.lBanner.setText(changed ? BIOMES.list[bi].name : `SECTION ${e.section}`);
+          }
           this.bannerT = FX.hud.sectionBannerSecs;
           break;
         case 'nearMiss':
@@ -606,6 +614,42 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Water follows the biome of the chunks on screen; the next biome's water is revealed above the boundary. */
+  private syncWater(cam: number): void {
+    const lo = Math.floor(cam / CHUNK_H);
+    const hi = Math.floor((cam + VIEW_H) / CHUNK_H);
+    const gen = this.sim.gen;
+    const first = gen.chunks.get(lo);
+    const b0 = first ? first.biome : this.waterBiome;
+    let nextBiome = -1;
+    let boundary = 0;
+    for (let ci = lo + 1; ci <= hi; ci++) {
+      const c = gen.chunks.get(ci);
+      if (c && c.biome !== b0) {
+        nextBiome = c.biome;
+        boundary = VIEW_H - (ci * CHUNK_H - cam);
+        break;
+      }
+    }
+    if (b0 !== this.waterBiome) {
+      this.waterBiome = b0;
+      this.water.setTexture(waterKey(b0));
+    }
+    if (nextBiome < 0) {
+      this.water2.setVisible(false);
+      return;
+    }
+    if (nextBiome !== this.water2Biome) {
+      this.water2Biome = nextBiome;
+      this.water2.setTexture(waterKey(nextBiome));
+    }
+    const h = Math.max(0, Math.min(VIEW_H, Math.round(boundary)));
+    this.water2.setSize(VIEW_W, h);
+    this.water2.tilePositionY = this.water.tilePositionY;
+    this.water2.tilePositionX = this.water.tilePositionX;
+    this.water2.setVisible(h > 0);
+  }
+
   // ------------------------------------------------------------ render
   private render(_dt: number): void {
     const sim = this.sim;
@@ -622,6 +666,7 @@ export class GameScene extends Phaser.Scene {
 
     this.water.tilePositionY = -R(cam);
     this.water.tilePositionX = R(sim.time * 5);
+    this.syncWater(cam);
     this.syncChunks(cam);
 
     // depots

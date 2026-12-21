@@ -8,7 +8,7 @@
 // before acceptance; rejected candidates are retried with a derived stream and
 // a guaranteed-safe straight fallback is used if all retries fail.
 
-import { TUNING, VIEW_W } from '../config';
+import { BIOMES, TUNING, VIEW_W, biomeIndexForSection, type BiomeDef } from '../config';
 import { Rng, chunkRng } from '../rng';
 import {
   ChunkRows,
@@ -30,6 +30,7 @@ export interface Chunk {
   index: number;
   isBridge: boolean;
   island: boolean;
+  biome: number; // index into BIOMES.list
   section: number; // sections already behind the player when this chunk was authored
   rows: ChunkRows;
   objects: RiverObject[];
@@ -157,6 +158,7 @@ export class RiverGenerator {
     }
     const isWarmup = n < R.warmupChunks;
     const section = this.section;
+    const biome = BIOMES.list[biomeIndexForSection(section)];
     const chunkY = n * CHUNK_H;
     const diff = clamp(chunkY / TUNING.difficulty.rampDistance, 0, 1);
 
@@ -190,8 +192,8 @@ export class RiverGenerator {
         const prevC = this.center;
         const prevH = this.half;
         const turn = (rng.next() * 2 - 1) * R.maxTurnPerChunk;
-        targetHalf = Math.round(rng.range(R.minHalf, R.maxHalf));
-        const [lo, hi] = centerBounds(targetHalf, R.minHalf, R.maxHalf);
+        targetHalf = Math.round(rng.range(R.minHalf, biome.maxHalf));
+        const [lo, hi] = centerBounds(targetHalf, R.minHalf, biome.maxHalf);
         targetCenter = clamp(prevC + turn, lo, hi);
         for (let r = 0; r < CHUNK_H; r++) {
           const e = smooth((r + 1) / CHUNK_H);
@@ -203,8 +205,8 @@ export class RiverGenerator {
       }
 
       let island = false;
-      if (!isBridge && !isDepot && !isWarmup && n >= R.island.startChunk && rng.chance(R.island.chance)) {
-        island = this.placeIsland(rows, rng);
+      if (!isBridge && !isDepot && !isWarmup && n >= R.island.startChunk && rng.chance(biome.islandChance)) {
+        island = this.placeIsland(rows, rng, biome);
       }
 
       const res = validateChunkRows(
@@ -234,7 +236,7 @@ export class RiverGenerator {
           const dx = this.placeDepot(rows);
           if (dx) objects.push({ kind: 'depot', x: dx, y: chunkY + CHUNK_H / 2 });
         }
-        if (!isWarmup) this.placeEnemies(chunkY, rows, objects, rng, diff, section, isDepot);
+        if (!isWarmup) this.placeEnemies(chunkY, rows, objects, rng, diff, section, isDepot, biome);
       }
 
       // Schedule the next special chunks from the accepted attempt's stream.
@@ -255,6 +257,7 @@ export class RiverGenerator {
         index: n,
         isBridge,
         island,
+        biome: biomeIndexForSection(section),
         section,
         rows,
         objects,
@@ -349,6 +352,7 @@ export class RiverGenerator {
       index: n,
       isBridge,
       island: false,
+      biome: biomeIndexForSection(section),
       section,
       rows,
       objects,
@@ -359,13 +363,13 @@ export class RiverGenerator {
     return chunk;
   }
 
-  private placeIsland(rows: ChunkRows, rng: Rng): boolean {
+  private placeIsland(rows: ChunkRows, rng: Rng, biome: BiomeDef): boolean {
     const I = R.island;
     const start = rng.int(8, 15);
     const len = rng.int(I.minLen, I.maxLen);
     const end = Math.min(CHUNK_H - 4, start + len);
     if (end - start < 6) return false;
-    const maxHalf = rng.int(I.minHalf, I.maxHalf);
+    const maxHalf = rng.int(I.minHalf, Math.max(I.minHalf, biome.islandMaxHalf));
     const drift0 = rng.range(-5, 5);
     const slope = rng.range(-0.28, 0.28);
     let placed = false;
@@ -417,6 +421,7 @@ export class RiverGenerator {
     diff: number,
     section: number,
     isDepot: boolean,
+    biome: BiomeDef,
   ): void {
     const S = TUNING.spawn;
     const span = [0, 0, 0, 0];
@@ -456,10 +461,10 @@ export class RiverGenerator {
         objects.push({ kind: 'tank', x, y, side });
       }
     };
-    if (rng.chance(S.tankBase + S.tankRamp * diff)) {
+    if (rng.chance((S.tankBase + S.tankRamp * diff) * biome.tankMult)) {
       tryTank(10, 22, rng.chance(0.5) ? -1 : 1);
     }
-    if (diff >= S.tankSecondAt && rng.chance(S.tankBase * 0.6 + S.tankRamp * 0.4)) {
+    if (diff >= S.tankSecondAt && rng.chance((S.tankBase * 0.6 + S.tankRamp * 0.4) * biome.tankMult)) {
       tryTank(26, 38, rng.chance(0.5) ? -1 : 1);
     }
 
@@ -474,11 +479,12 @@ export class RiverGenerator {
       const x = Math.round(rng.range(Math.min(lo, hi), Math.max(lo, hi)));
       objects.push({ kind: 'helicopter', x, y, phase: rng.range(0, Math.PI * 2) });
     };
-    tryHeli(S.heliBase + S.heliRamp * diff);
-    tryHeli((S.heliBase + S.heliRamp * diff) * 0.45);
+    const heliP = (S.heliBase + S.heliRamp * diff) * biome.heliMult;
+    tryHeli(heliP);
+    tryHeli(heliP * 0.45);
 
     // --- Ships: on the water, after a short grace period.
-    if (!isDepot && chunkY >= S.shipAfterDistance && rng.chance(S.shipBase + S.shipRamp * diff)) {
+    if (!isDepot && chunkY >= S.shipAfterDistance && rng.chance((S.shipBase + S.shipRamp * diff) * biome.shipMult)) {
       const r = rng.int(10, 34);
       const y = chunkY + r;
       if (!tooClose(y, S.minGapBetweenSpawns) && !hasDepotNear(y, 26)) {
@@ -502,7 +508,7 @@ export class RiverGenerator {
     }
 
     // --- Jets: fast head-on attackers, unlocked after the first bridge.
-    if (section >= 1 && chunkY >= S.jetAfterDistance && rng.chance(S.jetBase + S.jetRamp * diff)) {
+    if (section >= 1 && chunkY >= S.jetAfterDistance && rng.chance((S.jetBase + S.jetRamp * diff) * biome.jetMult)) {
       const r = rng.int(12, 38);
       const y = chunkY + r;
       if (!tooClose(y, S.minGapBetweenSpawns)) {

@@ -66,6 +66,19 @@ Up / Down change flight speed in flight. This replaces the PSP-4 slow mode (togg
 - **High score:** one table. Distance score already scales with speed, so low-speed runs are not separated or flagged.
 - Up no longer fires; fire is Space / Z / X / J.
 
+## Biomes (PSP-9)
+
+The river changes biome every `BIOMES.sectionsPerBiome` (2) bridges and cycles. The switch happens at the bridge: the banner shows the biome name, land and water colors change at the bridge row. All values are in `BIOMES` (`src/config.ts`). Jungle uses the original generator values, so section 0 of a seed is unchanged.
+
+| Biome | Look | Hazard difference |
+| --- | --- | --- |
+| Jungle | green land, deep blue water | baseline |
+| Glacier | icy blue land, pale ice floes | many more and wider islands (floes), fewer tanks |
+| Volcano | dark rock with ember specks, magenta water | narrower river (max half width 78), 1.5x tanks, 1.35x helicopters |
+| Toxic Marsh | purple land, green water | 2x ships, 1.3x jets |
+
+Every biome goes through the same validator. `tests/generator.test.ts` sweeps 100 seeds x 220 chunks (all biomes appear) with zero impossible sections and zero fallbacks, and checks the per-biome hazard differences. `node scripts/biome-shots.mjs` screenshots each biome from the built bundle.
+
 ## Layout
 
 - `src/sim/sim.ts` pure deterministic 60 Hz simulation (no Phaser, no DOM)
